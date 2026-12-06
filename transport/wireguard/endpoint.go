@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-tun"
@@ -37,6 +38,7 @@ type Endpoint struct {
 	egressPool     *tun.UDPEgressPool
 	pause          pause.Manager
 	pauseCallback  *list.Element[pause.Callback]
+	stateAccess    sync.Mutex
 }
 
 type ipcSetter interface {
@@ -151,15 +153,11 @@ func (e *Endpoint) Start(postStart bool) error {
 		listenerControl, _ := udpListener.UDPListenerControl()
 		bind = conn.NewDefaultBind(listenerControl)
 	} else {
-		var (
-			isConnect   bool
-			connectAddr netip.AddrPort
-		)
+		destination := M.Socksaddr{Addr: netip.IPv4Unspecified()}
 		if len(e.peers) == 1 && e.peers[0].endpoint.IsValid() {
-			isConnect = true
-			connectAddr = e.peers[0].endpoint
+			destination = M.SocksaddrFromNetIP(e.peers[0].endpoint)
 		}
-		bind = NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, isConnect, connectAddr)
+		bind = NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination)
 	}
 	err := e.tunDevice.Start()
 	if err != nil {
@@ -248,6 +246,8 @@ func (e *Endpoint) Close() error {
 		e.egressPool.Close()
 		e.egressPool = nil
 	}
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
 	if e.device != nil {
 		e.device.Down()
 		e.device.Close()
@@ -273,9 +273,20 @@ func (e *Endpoint) BindUpdate() error {
 
 func (e *Endpoint) onPauseUpdated(event int) {
 	switch event {
-	case pause.EventNetworkPause:
+	case pause.EventNetworkPause, pause.EventNetworkWake:
+		go e.updateNetworkPause()
+	}
+}
+
+func (e *Endpoint) updateNetworkPause() {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if e.device == nil {
+		return
+	}
+	if e.pause.IsNetworkPaused() {
 		e.device.Down()
-	case pause.EventNetworkWake:
+	} else {
 		e.device.Up()
 	}
 }

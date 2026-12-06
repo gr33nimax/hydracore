@@ -8,6 +8,7 @@ import (
 	"time"
 
 	E "github.com/sagernet/sing/common/exceptions"
+	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/varbin"
 )
 
@@ -183,8 +184,9 @@ func (s *SavedBinary) UnmarshalBinary(data []byte) error {
 
 type OutboundGroup interface {
 	Outbound
-	Now() string
 	All() []string
+	Selected(network string) Outbound
+	AttachConnection(closer io.Closer) (detach func())
 }
 
 type URLTestGroup interface {
@@ -205,7 +207,10 @@ type URLTestSelectionRefresher interface {
 
 func OutboundTag(detour Outbound) string {
 	if group, isGroup := detour.(OutboundGroup); isGroup {
-		return group.Now()
+		if selected := group.Selected(N.NetworkTCP); selected != nil {
+			return selected.Tag()
+		}
+		return ""
 	}
 	return detour.Tag()
 }

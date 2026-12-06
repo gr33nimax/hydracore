@@ -16,6 +16,8 @@ type BridgeOptions struct {
 	TransportTag         string
 	Server               M.Socksaddr
 	JoinLinks            []string
+	VKAuth               string
+	CredentialsPath      string
 	User                 string
 	Password             string
 	ObfsPassword         string
@@ -27,7 +29,10 @@ type BridgeOptions struct {
 }
 
 func ConnectBridge(ctx context.Context, cfg BridgeOptions, log logger.ContextLogger) (*QUICRelay, io.Closer, error) {
-	provider := vk.NewTURNCredentialProvider(cfg.Dialer, log)
+	provider := vk.NewTURNCredentialProviderWithOptions(cfg.Dialer, log, vk.TURNCredentialOptions{
+		VKAuthMode:      cfg.VKAuth,
+		CredentialsPath: cfg.CredentialsPath,
+	})
 	options := ClientOptions{
 		TransportTag:         cfg.TransportTag,
 		Server:               cfg.Server,
@@ -48,6 +53,7 @@ func ConnectBridge(ctx context.Context, cfg BridgeOptions, log logger.ContextLog
 			}, fetchErr
 		},
 		InvalidateCredentials: provider.Invalidate,
+		ConfirmCredentials:    provider.Confirm,
 	}
 	validatedOptions, err := validateClientOptions(options)
 	if err != nil {

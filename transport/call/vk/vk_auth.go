@@ -137,8 +137,22 @@ func runVKLegacyAuthContext(ctx context.Context, dialer N.Dialer, joinLink, disp
 		}
 		if errObj, hasErr := callResp["error"].(map[string]interface{}); hasErr {
 			errCode, _ := errObj["error_code"].(float64)
+			codeStr := ""
+			if errCode != 0 {
+				codeStr = fmt.Sprintf("%d", int(errCode))
+			}
+			errMsg, _ := errObj["error_msg"].(string)
 			if int(errCode) == 9 {
 				return "", &ControlPlaneError{Stage: "vk_legacy", Kind: "rate_limit", Code: "9", Cause: ErrVKFloodControl}
+			}
+			if isVKAnonDisabledError(codeStr, errMsg) {
+				return "", &ControlPlaneError{
+					Stage:    "vk_legacy",
+					Kind:     "anon_disabled",
+					Code:     codeStr,
+					Terminal: true,
+					Cause:    fmt.Errorf("%w: %s", ErrVKAnonDisabled, errMsg),
+				}
 			}
 			if int(errCode) == 14 {
 				captchaErr := parseVKCaptchaError(errObj)

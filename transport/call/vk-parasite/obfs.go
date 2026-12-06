@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2025-2026 SpaceNeuroX contributors
 // SPDX-License-Identifier: MIT
 //
-// Adapted from proxy-turn-vk-android go_client/obfs.go and wrap.go at
-// commit 40117047d71f0303504e276b18372c0626b94a35.
+// Adapted from proxy-turn-vk-android go_client/obfs.go and rtp_streams.go.
 
 package vkparasite
 
 import (
 	"crypto/cipher"
+	"crypto/hmac"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -25,12 +25,23 @@ import (
 const (
 	wrapKeyLength        = 32
 	rtpHeaderLength      = 12
-	rtpExtensionLength   = 8 // RFC 8285 One-Byte Header: 0xBEDE (2B) + len (2B) + ssrc-audio-level (4B)
+	rtpExtensionLength   = 12 // RFC 8285 One-Byte Header: 0xBEDE (2B) + len 2 (2B) + abs-send-time (4B) + twcc (3B) + pad (1B)
 	rtpTotalHeaderLength = rtpHeaderLength + rtpExtensionLength
-	defaultRTPPadding    = 8
-	maxCodecWireBuffer   = 1536
-	maximumWirePacket    = 64 * 1024
+
+	obfsAudioPT        = 111
+	obfsVideoPT        = 96
+	obfsAudioMaxWire   = 300
+	obfsMinAudioWire   = 100
+	obfsMaxAudioWire   = 150
+	obfsOpusFrameTicks = 960
+	obfsMaxFrameRun    = 1 << 16
+	extTimestampLimit  = uint32(1 << 31)
+
+	maxCodecWireBuffer = 1536
+	maximumWirePacket  = 64 * 1024
 )
+
+var errObfsRekey = errors.New("RTP wrapper: timestamp limit reached, rekey required")
 
 type wireBuffer [maxCodecWireBuffer]byte
 
@@ -51,17 +62,46 @@ func deriveWrapKey(password string) ([wrapKeyLength]byte, error) {
 	return key, nil
 }
 
+func obfsPartnerSSRC(key [wrapKeyLength]byte, audioSSRC uint32) uint32 {
+	mac := hmac.New(sha256.New, key[:])
+	mac.Write([]byte("rtp-video-ssrc"))
+	var buf [4]byte
+	binary.BigEndian.PutUint32(buf[:], audioSSRC)
+	mac.Write(buf[:])
+	sum := mac.Sum(nil)
+	partner := binary.BigEndian.Uint32(sum[:4])
+	if partner == audioSSRC {
+		partner ^= 1
+	}
+	return partner
+}
+
+func absSendTime24(now time.Time) uint32 {
+	sec := uint64(now.Unix())
+	nsec := uint64(now.Nanosecond())
+	ticks := (sec << 18) + (nsec<<18)/uint64(time.Second)
+	return uint32(ticks) & 0x00ffffff
+}
+
 type rtpCodec struct {
-	aead        cipher.AEAD
-	ssrc        uint32
-	initialSeq  uint16
-	initialTS   uint32
-	payloadType byte
-	startedAt   time.Time
-	count       uint64
-	prngMu      sync.Mutex
-	prng        *randv2.ChaCha8
-	pool        sync.Pool
+	key            [wrapKeyLength]byte
+	aead           cipher.AEAD
+	ssrc           uint32
+	videoSSRC      uint32
+	initialSeq     uint16
+	initialVideoSq uint16
+	initialTS      uint32
+	initialVideoTS uint32
+	startedAt      time.Time
+	audioCount     uint64
+	videoCount     uint64
+	twccSeq        uint16
+	lastAudioFrame uint64
+	sameFrameRun   uint32
+	prngMu         sync.Mutex
+	prng           *randv2.ChaCha8
+	nowFn          func() time.Time
+	pool           sync.Pool
 }
 
 func newRTPCodec(key [wrapKeyLength]byte) (*rtpCodec, error) {
@@ -69,7 +109,7 @@ func newRTPCodec(key [wrapKeyLength]byte) (*rtpCodec, error) {
 	if err != nil {
 		return nil, err
 	}
-	var seed [10]byte
+	var seed [16]byte
 	if _, err = cryptorand.Read(seed[:]); err != nil {
 		return nil, fmt.Errorf("initialize RTP wrapper: %w", err)
 	}
@@ -77,14 +117,19 @@ func newRTPCodec(key [wrapKeyLength]byte) (*rtpCodec, error) {
 	if _, err = cryptorand.Read(prngSeed[:]); err != nil {
 		return nil, fmt.Errorf("initialize RTP wrapper PRNG: %w", err)
 	}
+	ssrc := binary.BigEndian.Uint32(seed[0:4])
 	codec := &rtpCodec{
-		aead:        aead,
-		ssrc:        binary.BigEndian.Uint32(seed[0:4]),
-		initialSeq:  binary.BigEndian.Uint16(seed[4:6]),
-		initialTS:   binary.BigEndian.Uint32(seed[6:10]),
-		payloadType: 96 + byte(binary.BigEndian.Uint16(seed[4:6])%32),
-		startedAt:   time.Now(),
-		prng:        randv2.NewChaCha8(prngSeed),
+		key:            key,
+		aead:           aead,
+		ssrc:           ssrc,
+		videoSSRC:      obfsPartnerSSRC(key, ssrc),
+		initialSeq:     binary.BigEndian.Uint16(seed[4:6]),
+		initialVideoSq: binary.BigEndian.Uint16(seed[6:8]),
+		initialTS:      binary.BigEndian.Uint32(seed[8:12]),
+		initialVideoTS: binary.BigEndian.Uint32(seed[12:16]),
+		startedAt:      time.Now(),
+		prng:           randv2.NewChaCha8(prngSeed),
+		nowFn:          time.Now,
 	}
 	codec.pool.New = func() any {
 		return new(wireBuffer)
@@ -109,24 +154,90 @@ func (c *rtpCodec) wrap(payload []byte) ([]byte, *wireBuffer, error) {
 	if len(payload) == 0 {
 		return nil, nil, errors.New("RTP wrapper: empty payload")
 	}
-	if len(payload)+rtpTotalHeaderLength+chacha20poly1305.Overhead+defaultRTPPadding+1 > maximumWirePacket {
+	baseWire := rtpTotalHeaderLength + len(payload) + chacha20poly1305.Overhead
+	if baseWire > maximumWirePacket {
 		return nil, nil, errors.New("RTP wrapper: payload too large")
 	}
 
 	c.prngMu.Lock()
-	packetIndex := c.count
-	c.count++
-	elapsed := time.Since(c.startedAt)
+	nowFn := c.nowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	elapsed := now.Sub(c.startedAt)
+	if elapsed < 0 {
+		elapsed = 0
+	}
 	sec := uint64(elapsed / time.Second)
 	nsec := uint64(elapsed % time.Second)
-	ticks := sec*90_000 + nsec*90_000/uint64(time.Second)
-	timestamp := c.initialTS + uint32(ticks)
-	r := c.prng.Uint64()
-	paddingLength := int(byte(r))%defaultRTPPadding + 1
-	r >>= 8
-	rem := 7
-	totalLen := rtpTotalHeaderLength + len(payload) + chacha20poly1305.Overhead + paddingLength
 
+	isAudio := baseWire <= obfsAudioMaxWire
+	var (
+		ssrc          uint32
+		pt            byte
+		marker        byte
+		sequence      uint16
+		timestamp     uint32
+		paddingLength int
+		r             uint64
+		rem           int
+	)
+
+	if isAudio {
+		audioTicks := sec*48_000 + nsec*48_000/uint64(time.Second)
+		frameIdx := audioTicks / obfsOpusFrameTicks
+		frameTicks := frameIdx * obfsOpusFrameTicks
+		if frameTicks >= uint64(extTimestampLimit) {
+			c.prngMu.Unlock()
+			return nil, nil, errObfsRekey
+		}
+		if frameIdx == c.lastAudioFrame {
+			if c.sameFrameRun >= obfsMaxFrameRun {
+				c.prngMu.Unlock()
+				return nil, nil, errObfsRekey
+			}
+			c.sameFrameRun++
+		} else {
+			c.lastAudioFrame = frameIdx
+			c.sameFrameRun = 1
+		}
+
+		ssrc = c.ssrc
+		pt = obfsAudioPT
+		sequence = c.initialSeq + uint16(c.audioCount)
+		c.audioCount++
+		timestamp = c.initialTS + uint32(frameTicks)
+
+		if baseWire < obfsMinAudioWire {
+			r = c.prng.Uint64()
+			targetWire := obfsMinAudioWire + int(r%uint64(obfsMaxAudioWire-obfsMinAudioWire+1))
+			paddingLength = targetWire - baseWire
+			r >>= 8
+			rem = 7
+		}
+	} else {
+		videoTicks := sec*90_000 + nsec*90_000/uint64(time.Second)
+		if videoTicks >= uint64(extTimestampLimit) {
+			c.prngMu.Unlock()
+			return nil, nil, errObfsRekey
+		}
+
+		ssrc = c.videoSSRC
+		pt = obfsVideoPT
+		r = c.prng.Uint64()
+		if (r & 7) == 0 {
+			marker = 0x80
+		}
+		sequence = c.initialVideoSq + uint16(c.videoCount)
+		c.videoCount++
+		timestamp = c.initialVideoTS + uint32(videoTicks)
+	}
+
+	twcc := c.twccSeq
+	c.twccSeq++
+
+	totalLen := baseWire + paddingLength
 	var out []byte
 	var rawBuf *wireBuffer
 	if totalLen <= maxCodecWireBuffer {
@@ -136,9 +247,8 @@ func (c *rtpCodec) wrap(payload []byte) ([]byte, *wireBuffer, error) {
 		out = make([]byte, totalLen)
 	}
 
-	paddingStart := rtpTotalHeaderLength + len(payload) + chacha20poly1305.Overhead
 	if paddingLength > 1 {
-		padBytes := out[paddingStart : totalLen-1]
+		padBytes := out[baseWire : totalLen-1]
 		for len(padBytes) > 0 {
 			if rem == 0 {
 				r = c.prng.Uint64()
@@ -155,26 +265,39 @@ func (c *rtpCodec) wrap(payload []byte) ([]byte, *wireBuffer, error) {
 	}
 	c.prngMu.Unlock()
 
-	sequence := c.initialSeq + uint16(packetIndex)
-	nonce := buildRTPNonce(c.ssrc, sequence, timestamp)
-
-	out[0] = 0x80 | 0x20 | 0x10
-	out[1] = c.payloadType
+	flags := byte(0x80 | 0x10)
+	if paddingLength > 0 {
+		flags |= 0x20
+	}
+	out[0] = flags
+	out[1] = pt | marker
 	binary.BigEndian.PutUint16(out[2:4], sequence)
 	binary.BigEndian.PutUint32(out[4:8], timestamp)
-	binary.BigEndian.PutUint32(out[8:12], c.ssrc)
+	binary.BigEndian.PutUint32(out[8:12], ssrc)
 
+	// RFC 8285 One-Byte Header:
+	//   0xBEDE, length = 2 words (8 bytes)
+	//   id=3, L=2 (3B abs-send-time)
+	//   id=5, L=1 (2B transport-wide-cc)
+	//   1B zero padding
+	ast := absSendTime24(now)
 	out[12] = 0xBE
 	out[13] = 0xDE
 	out[14] = 0x00
-	out[15] = 0x01
-	out[16] = 0x10
-	out[17] = 0x00
-	out[18] = 0x00
-	out[19] = 0x00
+	out[15] = 0x02
+	out[16] = 0x32
+	out[17] = byte(ast >> 16)
+	out[18] = byte(ast >> 8)
+	out[19] = byte(ast)
+	out[20] = 0x51
+	binary.BigEndian.PutUint16(out[21:23], twcc)
+	out[23] = 0x00
 
+	nonce := buildRTPNonce(ssrc, sequence, timestamp)
 	c.aead.Seal(out[rtpTotalHeaderLength:rtpTotalHeaderLength], nonce[:], payload, out[:rtpTotalHeaderLength])
-	out[totalLen-1] = byte(paddingLength)
+	if paddingLength > 0 {
+		out[totalLen-1] = byte(paddingLength)
+	}
 	return out, rawBuf, nil
 }
 

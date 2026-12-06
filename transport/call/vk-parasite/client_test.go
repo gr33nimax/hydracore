@@ -11,8 +11,42 @@ import (
 	"github.com/sagernet/quic-go"
 	HC "github.com/sagernet/sing-box/common/hydracore"
 	callvk "github.com/sagernet/sing-box/transport/call/vk"
+	M "github.com/sagernet/sing/common/metadata"
 	"github.com/stretchr/testify/require"
 )
+
+func TestValidateClientOptionsEmptyAndFullJoinLinks(t *testing.T) {
+	t.Parallel()
+	base := func(links []string) ClientOptions {
+		return ClientOptions{
+			Server:       M.ParseSocksaddr("127.0.0.1:8443"),
+			JoinLinks:    links,
+			User:         "u",
+			Password:     "p",
+			ObfsPassword: "obfs",
+			Credentials:  func(context.Context, string) (TURNCredentials, error) { return TURNCredentials{}, nil },
+		}
+	}
+
+	opts0, err := validateClientOptions(base(nil))
+	require.NoError(t, err)
+	require.Nil(t, opts0.JoinLinks)
+	require.Equal(t, "vkteams://group/0", joinLinkForWorker(opts0.JoinLinks, 0))
+	require.Equal(t, "vkteams://group/3", joinLinkForWorker(opts0.JoinLinks, 7))
+
+	_, err = validateClientOptions(base([]string{"https://vk.com/call/join/only-one"}))
+	require.Error(t, err)
+
+	links4 := []string{
+		"https://vk.com/call/join/1",
+		"https://vk.com/call/join/2",
+		"https://vk.com/call/join/3",
+		"https://vk.com/call/join/4",
+	}
+	opts4, err := validateClientOptions(base(links4))
+	require.NoError(t, err)
+	require.Equal(t, "https://vk.com/call/join/2", joinLinkForWorker(opts4.JoinLinks, 5))
+}
 
 func TestReconnectPathStopsForTerminalFailure(t *testing.T) {
 	assertReconnectAttempts(t, &dialOutcome{err: errors.New("dial failed"), failure: &HC.TransportFailure{Domain: "AUTH", Terminal: true}}, 1)

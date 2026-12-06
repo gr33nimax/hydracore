@@ -90,6 +90,13 @@ func (c *serverObfsConn) WriteTo(payload []byte, addr net.Addr) (int, error) {
 		return 0, err
 	}
 	wire, rawBuf, err := codec.wrap(payload)
+	if errors.Is(err, errObfsRekey) {
+		codec, err = c.rekeyCodec(addr, codec)
+		if err != nil {
+			return 0, err
+		}
+		wire, rawBuf, err = codec.wrap(payload)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -107,6 +114,25 @@ func (c *serverObfsConn) codecFor(addr net.Addr) (*rtpCodec, error) {
 	c.codecsMu.Lock()
 	defer c.codecsMu.Unlock()
 	if existing, ok := c.codecs[key]; ok {
+		existing.lastUsed.Store(now)
+		return existing.codec, nil
+	}
+	codec, err := newRTPCodec(c.key)
+	if err != nil {
+		return nil, err
+	}
+	entry := &remoteCodec{codec: codec}
+	entry.lastUsed.Store(now)
+	c.codecs[key] = entry
+	return codec, nil
+}
+
+func (c *serverObfsConn) rekeyCodec(addr net.Addr, expired *rtpCodec) (*rtpCodec, error) {
+	key := addr.String()
+	now := time.Now().UnixNano()
+	c.codecsMu.Lock()
+	defer c.codecsMu.Unlock()
+	if existing, ok := c.codecs[key]; ok && existing.codec != expired {
 		existing.lastUsed.Store(now)
 		return existing.codec, nil
 	}
@@ -148,6 +174,7 @@ func (c *serverObfsConn) SetWriteDeadline(t time.Time) error { return c.base.Set
 type obfsPacketConn struct {
 	base     net.PacketConn
 	remote   net.Addr
+	codecMu  sync.Mutex
 	codec    *rtpCodec
 	readLock sync.Mutex
 	readBuf  []byte
@@ -168,7 +195,10 @@ func (c *obfsPacketConn) ReadFrom(buffer []byte) (int, net.Addr, error) {
 		if !samePacketAddress(addr, c.remote) {
 			continue
 		}
-		plain, err := c.codec.unwrap(buffer[:0], c.readBuf[:n])
+		c.codecMu.Lock()
+		codec := c.codec
+		c.codecMu.Unlock()
+		plain, err := codec.unwrap(buffer[:0], c.readBuf[:n])
 		if err != nil {
 			continue
 		}
@@ -184,12 +214,29 @@ func (c *obfsPacketConn) WriteTo(payload []byte, addr net.Addr) (int, error) {
 	if !samePacketAddress(addr, c.remote) {
 		return 0, errors.New("call vk_parasite: unexpected DTLS destination")
 	}
-	wire, rawBuf, err := c.codec.wrap(payload)
+	c.codecMu.Lock()
+	codec := c.codec
+	c.codecMu.Unlock()
+	wire, rawBuf, err := codec.wrap(payload)
+	if errors.Is(err, errObfsRekey) {
+		c.codecMu.Lock()
+		if c.codec == codec {
+			fresh, rekeyErr := newRTPCodec(codec.key)
+			if rekeyErr != nil {
+				c.codecMu.Unlock()
+				return 0, rekeyErr
+			}
+			c.codec = fresh
+		}
+		codec = c.codec
+		c.codecMu.Unlock()
+		wire, rawBuf, err = codec.wrap(payload)
+	}
 	if err != nil {
 		return 0, err
 	}
 	_, err = c.base.WriteTo(wire, c.remote)
-	c.codec.putBuffer(rawBuf)
+	codec.putBuffer(rawBuf)
 	if err != nil {
 		return 0, err
 	}

@@ -26,6 +26,8 @@ type Config struct {
 	Mode                 string
 	JoinLink             string
 	JoinLinks            []string
+	VKAuth               string
+	CredentialsPath      string
 	Server               M.Socksaddr
 	User                 string
 	UserPassword         string
@@ -67,6 +69,8 @@ func Connect(ctx context.Context, cfg Config) (*Bridge, error) {
 			TransportTag:         cfg.TransportTag,
 			Server:               cfg.Server,
 			JoinLinks:            cfg.JoinLinks,
+			VKAuth:               cfg.VKAuth,
+			CredentialsPath:      cfg.CredentialsPath,
 			User:                 cfg.User,
 			Password:             cfg.UserPassword,
 			ObfsPassword:         cfg.ObfsPassword,

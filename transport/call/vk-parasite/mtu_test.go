@@ -22,14 +22,14 @@ func TestMTUBudget(t *testing.T) {
 		"обёрнутый пакет обязан влезать в буфер пула из obfs.go")
 	require.Equal(t, rtpTotalHeaderLength, overheadRTPHeader,
 		"бюджет обязан считать заголовок вместе с RFC 8285 extension")
-	require.Equal(t, defaultRTPPadding, overheadRTPPadding,
-		"бюджет обязан считать худший случай паддинга")
+	require.Equal(t, 0, overheadRTPPadding,
+		"крупные пакеты идут по видео-потоку без RTP-паддинга")
 }
 
 // TestWrappedPacketFitsPathMTU измеряет фактический вывод rtpCodec.wrap, а не
 // пересчитывает те же константы, что и mtu.go. Арифметический тест не заметил
-// бы роста заголовка на 8 байт при добавлении RFC 8285 extension, потому что
-// обе стороны сравнения брались из одной устаревшей константы.
+// бы роста заголовка на 4 байта при переходе на 24-байтный RFC 8285 заголовок,
+// потому что обе стороны сравнения брались бы из одной константы.
 func TestWrappedPacketFitsPathMTU(t *testing.T) {
 	t.Parallel()
 	var key [wrapKeyLength]byte
@@ -44,10 +44,8 @@ func TestWrappedPacketFitsPathMTU(t *testing.T) {
 	_, err = rand.Read(payload)
 	require.NoError(t, err)
 
-	// Длина паддинга случайна в диапазоне 1..defaultRTPPadding, поэтому
-	// прогоняем достаточно раз, чтобы поймать худший случай.
 	worst := 0
-	for i := 0; i < 4096; i++ {
+	for i := 0; i < 64; i++ {
 		wire, raw, wrapErr := codec.wrap(payload)
 		require.NoError(t, wrapErr)
 		onWire := len(wire) + overheadTURNChannel + overheadIPUDP
@@ -61,7 +59,16 @@ func TestWrappedPacketFitsPathMTU(t *testing.T) {
 		codec.putBuffer(raw)
 	}
 	require.Equal(t, quicPacketSize+pathOverheadTotal, worst,
-		"pathOverheadTotal обязан совпадать с измеренным худшим случаем")
+		"pathOverheadTotal обязан совпадать с измеренным размером максимального пакета")
+
+	// Мелкие аудио-пакеты дополняются до [100, 150] и с запасом влезают в MTU.
+	smallPayload := []byte("small-probe")
+	for i := 0; i < 128; i++ {
+		wire, raw, wrapErr := codec.wrap(smallPayload)
+		require.NoError(t, wrapErr)
+		require.LessOrEqual(t, len(wire)+overheadTURNChannel+overheadIPUDP, conservativePathMTU)
+		codec.putBuffer(raw)
+	}
 	require.Equal(t, overheadRTPAEAD, chacha20poly1305.Overhead,
 		"overheadRTPAEAD в mtu.go должен совпадать с тегом AEAD")
 }

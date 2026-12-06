@@ -5,6 +5,7 @@ package call
 import (
 	"context"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -59,6 +60,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if options.Platform == "" {
 		return nil, E.New("missing platform")
 	}
+	vkAuth := strings.ToLower(strings.TrimSpace(options.VKAuth))
+	switch vkAuth {
+	case "", "auto", "teams", "links":
+	default:
+		return nil, E.New("unsupported vk_auth mode: ", options.VKAuth)
+	}
 	if options.Mode == "vk_parasite" {
 		if options.Platform != "vk" {
 			return nil, E.New("call vk_parasite is only supported for vk")
@@ -66,7 +73,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		if !options.ServerOptions.Build().IsValid() || options.ServerPort == 0 {
 			return nil, E.New("missing server or server_port")
 		}
-		if len(options.JoinLinks) == 0 {
+		if vkAuth == "links" && len(options.JoinLinks) == 0 {
 			return nil, E.New("missing join_links")
 		}
 	} else if options.JoinLink == "" {
@@ -100,6 +107,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			Mode:                 options.Mode,
 			JoinLink:             options.JoinLink,
 			JoinLinks:            options.JoinLinks,
+			VKAuth:               vkAuth,
+			CredentialsPath:      options.CredentialsPath,
 			Server:               options.ServerOptions.Build(),
 			User:                 options.User,
 			UserPassword:         options.Password,

@@ -105,6 +105,7 @@ type CallOutboundOptions struct {
 	CallCommonOptions
 	JoinLink             string             `json:"join_link,omitempty"`
 	JoinLinks            []string           `json:"join_links,omitempty"`
+	VKAuth               string             `json:"vk_auth,omitempty"`
 	User                 string             `json:"user,omitempty"`
 	Password             string             `json:"password,omitempty"`
 	ObfsPassword         string             `json:"obfs_password,omitempty"`

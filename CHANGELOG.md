@@ -2,7 +2,9 @@
 
 ## hydracore-sbe-1.14.6-debug-1
 
-- Merge sing-box-extended `v1.14.6-extended-2.7.4` (`ec8956ae`) into HydraCore while preserving the `vk_parasite` Call transport and local TURN, DTLS, and WireGuard forks.
+- Merge sing-box-extended `v1.14.6-extended-2.7.4` (`ec8956ae`) into HydraCore while preserving the local TURN, DTLS, and WireGuard forks.
+- Add autonomous VK Teams guest TURN credential minting and pending-aware persistent caching (`vk_teams_creds.json`) to `vk_parasite`, allowing connections without `join_links`, plus automatic fallback on `error_code` `960`/`9005` (`anonymous calls are disabled`) with optional `vk_auth` (`auto`/`teams`/`links`).
+- Upgrade `vk_parasite` RTP obfuscation to 24-byte RFC 8285 header extensions (`abs-send-time` + `transport-wide-cc`), unified Opus audio (`PT=111`, 48kHz 20ms framing, `[100, 150]` padding for small packets) and H.264 video (`PT=96`, 90kHz, derived partner SSRC, 0 padding) streams, and automatic codec rotation at `1<<31` ticks while keeping backwards compatibility for legacy 20B/12B RTP packets.
 - Preserve HydraCore Reality `spider_x` fallback alongside upstream synchronous Reality fallback and IPv6 host handling.
 - Adapt `URLTestGroup`, `daemon`, and `adapter` to upstream network-aware `OutboundGroup.Selected(network)` and `common.TypedValue` selection while preserving probe budgets, `unavailable_interval`, failed-probe history, and post-commit cache invalidation.
 - Adapt `libbox` `PlatformInterface` to upstream `UseProcFS` removal while preserving `UsePlatformConnectionOwnerFinder`, and keep HydraCore VLESS `newProtocolClient` encryption integration.

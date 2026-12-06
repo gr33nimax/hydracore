@@ -72,8 +72,7 @@ func (s *StandaloneURLTestSession) Run(
 	}()
 
 	platformWrapper := &platformInterfaceWrapper{
-		iif:       s.platformInterface,
-		useProcFS: s.platformInterface.UseProcFS(),
+		iif: s.platformInterface,
 	}
 	service.MustRegister[adapter.PlatformInterface](s.ctx, platformWrapper)
 	startedService := daemon.NewStartedService(daemon.ServiceOptions{

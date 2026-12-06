@@ -39,6 +39,7 @@ type Outbound struct {
 	options      option.CallOutboundOptions
 	dialer       N.Dialer
 	bridge       *call.Bridge
+	startupError error
 	startHandler func()
 	await        chan struct{}
 	awaitOnce    sync.Once
@@ -71,7 +72,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	} else if options.JoinLink == "" {
 		return nil, E.New("missing join_link")
 	}
-	outboundDialer, err := dialer.New(ctx, options.DialerOptions, true)
+	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
+		Context:          ctx,
+		Options:          options.DialerOptions,
+		RemoteIsDomain:   true,
+		ResolverOnDetour: true,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +115,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		})
 		if err != nil {
 			if !ob.closed.Load() {
+				ob.startupError = err
 				logger.ErrorContext(runCtx, err)
 			}
 			return
@@ -215,6 +222,9 @@ func (o *Outbound) awaitBridge(ctx context.Context) error {
 	case <-o.await:
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	if o.startupError != nil {
+		return o.startupError
 	}
 	if o.bridge == nil {
 		return E.New("call: tunnel not initialized")

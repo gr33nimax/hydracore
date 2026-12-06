@@ -1,5 +1,12 @@
 # Changelog
 
+## hydracore-sbe-1.14.6-debug-1
+
+- Merge sing-box-extended `v1.14.6-extended-2.7.4` (`ec8956ae`) into HydraCore while preserving the `vk_parasite` Call transport and local TURN, DTLS, and WireGuard forks.
+- Preserve HydraCore Reality `spider_x` fallback alongside upstream synchronous Reality fallback and IPv6 host handling.
+- Adapt `URLTestGroup`, `daemon`, and `adapter` to upstream network-aware `OutboundGroup.Selected(network)` and `common.TypedValue` selection while preserving probe budgets, `unavailable_interval`, failed-probe history, and post-commit cache invalidation.
+- Adapt `libbox` `PlatformInterface` to upstream `UseProcFS` removal while preserving `UsePlatformConnectionOwnerFinder`, and keep HydraCore VLESS `newProtocolClient` encryption integration.
+
 ## hydracore-sbe-1.14.3-debug-2
 
 - Integrate stable runtime fixes: publish the initial automatic route on every connection and subscribe before reading or sending the first runtime snapshot.

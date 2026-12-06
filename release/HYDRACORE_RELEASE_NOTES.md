@@ -1,24 +1,18 @@
-# HydraCore 1.14.3 release notes
+# HydraCore 1.14.6 release notes
 
-This build carries the stable runtime fixes into the sing-box-extended
-`v1.14.3-extended-2.7.3` baseline. The debug build is
-`hydracore-sbe-1.14.3-debug-2`; the Call transport and local TURN, DTLS and
-AmneziaWG patches are unchanged.
+This build merges the sing-box-extended `v1.14.6-extended-2.7.4` baseline into
+HydraCore (`hydracore-sbe-1.14.6-debug-1`) while keeping the Call transport and local
+TURN, DTLS and AmneziaWG patches unchanged.
 
-## Automatic route and runtime events
+## Upstream and runtime updates
 
-- Every new connection publishes its initial automatic route before background latency
-  probes start, including reconnects and configurations with background checks disabled.
-- Selection changes notify runtime observers after the choice is committed.
-- Runtime event subscriptions start before the initial snapshot is read and sent. Changes
-  made while that snapshot is being delivered remain queued for the client.
-- Probe budgets, tolerance and scoped resource cleanup retain the SBE 1.14.3 behaviour.
-
-## Release validation
-
-The release verifier accepts independent stable revision counters (`-stable-<n>`) and
-checks that the release version matches the pinned SBE baseline. Pending upstream merges
-are checked before committing, with committed ancestry verified afterwards.
+- Integrates sing-box `v1.14.6` and sing-box-extended `2.7.4` fixes across routing, DNS,
+  TLS/Reality, uTLS (`v1.9.0-alpha.1`), XHTTP, WireGuard, Sudoku, and NaiveProxy.
+- Preserves HydraCore's managed URL-test budgets, unavailable probe recording,
+  `store_selected` gate, Reality `spider_x` fallback, and runtime event sequencing.
+- Adapts `libbox` connection owner lookup to upstream's removal of `UseProcFS` while
+  retaining `UsePlatformConnectionOwnerFinder`, and aligns outbound groups with
+  network-aware `Selected(network)` selection.
 
 ## Compatibility and assets
 
@@ -31,5 +25,6 @@ Linux amd64 and arm64 archives, and a signed bundle manifest.
 
 ## Rollback
 
-The previous debug build is `hydracore-sbe-1.14.3-debug-1` on the same SBE baseline.
-Earlier release history remains in `CHANGELOG.md`.
+The previous stable release is `hydracore-sbe-1.14.3-stable-1` (and previous debug build
+`hydracore-sbe-1.14.3-debug-2`) on the `v1.14.3-extended-2.7.3` baseline with the same
+wire version and client ABI. Earlier release history remains in `CHANGELOG.md`.

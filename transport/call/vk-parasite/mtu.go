@@ -4,13 +4,13 @@ package vkparasite
 //
 //	IP + UDP до TURN                      28
 //	TURN ChannelData                       4
-//	RTP header + RFC 8285 extension       20  = rtpTotalHeaderLength
+//	RTP header + RFC 8285 extension       24  = rtpTotalHeaderLength
 //	ChaCha20-Poly1305 tag                 16
-//	RTP padding (worst case)               8  = defaultRTPPadding
+//	RTP padding (крупные видео-пакеты)     0
 //	------------------------------------------
-//	итого                                 76
+//	итого                                 72
 //
-// При консервативном мобильном path MTU 1400 остаётся 1324 на QUIC-пакет.
+// При консервативном мобильном path MTU 1400 остаётся 1328 на QUIC-пакет.
 //
 // Слоя DTLS здесь больше нет. Он стоил 37 байт на пакет (13 record header +
 // 8 explicit nonce + 16 tag — не 29, как считала прежняя версия этого файла) и
@@ -29,12 +29,12 @@ const (
 	overheadTURNChannel = 4
 	overheadRTPHeader   = rtpTotalHeaderLength
 	overheadRTPAEAD     = 16
-	overheadRTPPadding  = defaultRTPPadding
+	overheadRTPPadding  = 0
 
 	pathOverheadTotal = overheadIPUDP + overheadTURNChannel +
 		overheadRTPHeader + overheadRTPAEAD + overheadRTPPadding
 
-	// Размер внешнего QUIC-пакета. Ниже бюджета пути с запасом в 4 байта.
+	// Размер внешнего QUIC-пакета. Ниже бюджета пути с запасом в 8 байт.
 	quicPacketSize = 1320
 
 	quicMinimumPacketSize = 1200

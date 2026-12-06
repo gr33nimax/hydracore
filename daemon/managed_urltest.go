@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/urltest"
 	E "github.com/sagernet/sing/common/exceptions"
+	N "github.com/sagernet/sing/common/network"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -339,7 +340,12 @@ func resolveSelectedURLTestOutbound(outboundManager adapter.OutboundManager, tag
 			return nil, E.New("cyclic outbound group selection: ", tag)
 		}
 		visited[tag] = true
-		tag = strings.TrimSpace(outboundGroup.Now())
+		selected := outboundGroup.Selected(N.NetworkTCP)
+		if selected == nil {
+			tag = ""
+		} else {
+			tag = strings.TrimSpace(selected.Tag())
+		}
 		if tag == "" {
 			return nil, E.New("outbound group has no selected member: ", outboundGroup.Tag())
 		}

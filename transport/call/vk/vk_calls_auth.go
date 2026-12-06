@@ -32,6 +32,7 @@ var (
 	vkCallsAPIBaseURL    = "https://api.vk.me/method"
 	vkCallsOKBaseURL     = "https://calls.okcdn.ru/fb.do"
 	ErrVKFloodControl    = errors.New("VK API flood control")
+	ErrVKAnonDisabled    = errors.New("VK anonymous calls are disabled")
 	vkStableDeviceID     = uuid.NewString()
 	vkSharedCookieJar, _ = cookiejar.New(nil)
 )
@@ -53,9 +54,9 @@ func RunVKAuthContext(ctx context.Context, dialer N.Dialer, joinLink, displayNam
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	// Legacy auth cannot bypass an account-wide VK rate limit and would add
-	// another control-plane request to an already throttled credential set.
-	if errors.Is(err, ErrVKFloodControl) {
+	// Legacy auth cannot bypass an account-wide VK rate limit or disabled anonymous calls
+	// and would add another control-plane request to an already throttled credential set.
+	if errors.Is(err, ErrVKFloodControl) || errors.Is(err, ErrVKAnonDisabled) {
 		return "", err
 	}
 	log.Warn(fmt.Sprintf("vk-auth: VK Calls path failed, falling back to legacy: %v", err))
@@ -216,6 +217,13 @@ func vkCallsPost(ctx context.Context, client *http.Client, endpoint string, quer
 	return result, nil
 }
 
+func isVKAnonDisabledError(code, message string) bool {
+	if code == "960" || code == "9005" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(message), "anonymous calls are disabled")
+}
+
 func vkCallsResponseError(response map[string]interface{}) error {
 	errorObject, ok := response["error"].(map[string]interface{})
 	if !ok {
@@ -229,6 +237,15 @@ func vkCallsResponseError(response map[string]interface{}) error {
 	if code == "9" {
 		return &ControlPlaneError{Stage: "vk_calls", Kind: "rate_limit", Code: "9", Cause: fmt.Errorf("%w: %s", ErrVKFloodControl, message)}
 	}
+	if isVKAnonDisabledError(code, message) {
+		return &ControlPlaneError{
+			Stage:    "vk_calls",
+			Kind:     "anon_disabled",
+			Code:     code,
+			Terminal: true,
+			Cause:    fmt.Errorf("%w: %s", ErrVKAnonDisabled, message),
+		}
+	}
 	if code == "" && message == "" {
 		return nil
 	}
@@ -241,6 +258,15 @@ func vkCallsOKResponseError(response map[string]interface{}) error {
 		return nil
 	}
 	message, _ := response["error_msg"].(string)
+	if isVKAnonDisabledError(code, message) {
+		return &ControlPlaneError{
+			Stage:    "vk_calls_ok",
+			Kind:     "anon_disabled",
+			Code:     code,
+			Terminal: true,
+			Cause:    fmt.Errorf("%w: %s", ErrVKAnonDisabled, message),
+		}
+	}
 	return fmt.Errorf("OK API error_code=%s message=%s", code, message)
 }
 

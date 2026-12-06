@@ -34,6 +34,7 @@ type ClientOptions struct {
 	DNSRouter             adapter.DNSRouter
 	Credentials           CredentialProvider
 	InvalidateCredentials func(string)
+	ConfirmCredentials    func(string)
 }
 
 type Client struct {
@@ -201,6 +202,9 @@ func (c *Client) DialPath(ctx context.Context, workerID uint16) (*quic.Conn, io.
 		_ = quicConn.CloseWithError(0, "")
 		return nil, nil, errors.New("call vk_parasite: server session state was reset")
 	}
+	if c.options.ConfirmCredentials != nil {
+		c.options.ConfirmCredentials(joinLink)
+	}
 	return quicConn, packetConn, nil
 }
 
@@ -240,23 +244,27 @@ func validateClientOptions(options ClientOptions) (ClientOptions, error) {
 	if !options.Server.IsValid() || options.Server.Port == 0 {
 		return options, errors.New("call vk_parasite: missing server or server_port")
 	}
-	if len(options.JoinLinks) != CallCount {
-		return options, errors.New("call vk_parasite: join_links must contain exactly 4 links")
+	if len(options.JoinLinks) != 0 && len(options.JoinLinks) != CallCount {
+		return options, errors.New("call vk_parasite: join_links must be empty or contain exactly 4 links")
 	}
-	normalizedLinks := make([]string, 0, len(options.JoinLinks))
-	seenLinks := make(map[string]struct{}, len(options.JoinLinks))
-	for _, link := range options.JoinLinks {
-		link = strings.TrimSpace(link)
-		if link == "" || len(link) > 2048 {
-			return options, errors.New("call vk_parasite: invalid join_links entry")
+	if len(options.JoinLinks) > 0 {
+		normalizedLinks := make([]string, 0, len(options.JoinLinks))
+		seenLinks := make(map[string]struct{}, len(options.JoinLinks))
+		for _, link := range options.JoinLinks {
+			link = strings.TrimSpace(link)
+			if link == "" || len(link) > 2048 {
+				return options, errors.New("call vk_parasite: invalid join_links entry")
+			}
+			if _, exists := seenLinks[link]; exists {
+				return options, errors.New("call vk_parasite: duplicate join_links entry")
+			}
+			seenLinks[link] = struct{}{}
+			normalizedLinks = append(normalizedLinks, link)
 		}
-		if _, exists := seenLinks[link]; exists {
-			return options, errors.New("call vk_parasite: duplicate join_links entry")
-		}
-		seenLinks[link] = struct{}{}
-		normalizedLinks = append(normalizedLinks, link)
+		options.JoinLinks = normalizedLinks
+	} else {
+		options.JoinLinks = nil
 	}
-	options.JoinLinks = normalizedLinks
 	if err := validateAuthStrings(options.User, options.Password); err != nil {
 		return options, err
 	}
@@ -282,5 +290,8 @@ func validateClientOptions(options ClientOptions) (ClientOptions, error) {
 }
 
 func joinLinkForWorker(joinLinks []string, workerID uint16) string {
+	if len(joinLinks) == 0 {
+		return fmt.Sprintf("vkteams://group/%d", int(workerID)%CallCount)
+	}
 	return joinLinks[int(workerID)%CallCount]
 }

@@ -64,7 +64,7 @@ func TestURLTestLifecyclePreservesManagedProbeOptions(t *testing.T) {
 	require.Equal(t, 2*time.Second, outbound.group.probeTimeout)
 	require.Equal(t, 3, outbound.group.probeConcurrency)
 	require.Equal(t, 5*time.Second, outbound.group.unavailableInterval)
-	require.False(t, outbound.group.started, "managed probes must not start background checks")
+	require.False(t, outbound.group.started.Load(), "managed probes must not start background checks")
 }
 
 func (m *urlTestOutboundManager) Outbound(string) (adapter.Outbound, bool) {
@@ -221,7 +221,7 @@ func TestURLTestProbeRecordsUnavailableHistory(t *testing.T) {
 	// A failure has to be recorded rather than deleted: with no history at all the client keeps
 	// showing the last good delay, because "nothing to report" and "the server is down" are
 	// different facts and only one of them is true here.
-	recorded := history.LoadURLTestHistory(RealTag(group.outbound, outbound))
+	recorded := history.LoadURLTestHistory(RealTag(outbound, N.NetworkTCP))
 	require.NotNil(t, recorded, "a failed probe left no history behind")
 	require.Equal(t, adapter.URLTestStatusUnavailable, recorded.Status)
 	require.Zero(t, recorded.Delay)
@@ -338,13 +338,13 @@ func TestURLTestSelectionIgnoresUnavailableHistory(t *testing.T) {
 		Status: adapter.URLTestStatusAvailable,
 	})
 	group := &URLTestGroup{
-		outbounds:           []adapter.Outbound{available, unavailable},
-		history:             history,
-		tolerance:           50,
-		interruptGroup:      interrupt.NewGroup(),
-		selectedOutboundTCP: unavailable,
-		selectedOutboundUDP: unavailable,
+		outbounds:      []adapter.Outbound{available, unavailable},
+		history:        history,
+		tolerance:      50,
+		interruptGroup: interrupt.NewGroup(),
 	}
+	group.selectedOutboundTCP.Store(unavailable)
+	group.selectedOutboundUDP.Store(unavailable)
 
 	selected, availableHistory := group.Select(N.NetworkTCP)
 	require.True(t, availableHistory)
@@ -373,12 +373,12 @@ func TestURLTestSelectionKeepsHealthyOutboundWithinTolerance(t *testing.T) {
 		Status: adapter.URLTestStatusAvailable,
 	})
 	group := &URLTestGroup{
-		outbounds:           []adapter.Outbound{slightlyFaster, selected},
-		history:             history,
-		tolerance:           50,
-		interruptGroup:      interrupt.NewGroup(),
-		selectedOutboundTCP: selected,
+		outbounds:      []adapter.Outbound{slightlyFaster, selected},
+		history:        history,
+		tolerance:      50,
+		interruptGroup: interrupt.NewGroup(),
 	}
+	group.selectedOutboundTCP.Store(selected)
 
 	outbound, hasHistory := group.Select(N.NetworkTCP)
 	require.True(t, hasHistory)

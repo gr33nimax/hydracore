@@ -92,6 +92,7 @@ func applySetupOptions(options *SetupOptions) {
 	// The last TURN edge a transport reached outlives it in this file, so a later process
 	// can offer a workerless edge probe without ever authorising into VK for an address.
 	H.SetTurnEdgeStorePath(filepath.Join(sWorkingPath, "turn_edge.json"))
+	H.SetVKTeamsStorePath(filepath.Join(sWorkingPath, "vk_teams_creds.json"))
 }
 
 func ReloadSetupOptions(options *SetupOptions) {

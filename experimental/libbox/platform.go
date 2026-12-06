@@ -8,7 +8,6 @@ type PlatformInterface interface {
 	AutoDetectInterfaceControl(fd int32) error
 	BindInterfaceControl(fd int32, interfaceName string) error
 	OpenTun(options TunOptions) (int32, error)
-	UseProcFS() bool
 	// UsePlatformConnectionOwnerFinder says whether asking this platform who owns a connection
 	// is worth the crossing. It used to be assumed true, so a platform that answers with an
 	// empty owner — which Android does, since it has neither procfs nor a real finder under a

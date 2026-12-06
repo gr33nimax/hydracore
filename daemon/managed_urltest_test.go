@@ -120,10 +120,16 @@ type testURLTestGroup struct {
 	refreshCount atomic.Int32
 }
 
-func (g *testURLTestGroup) Tag() string              { return g.tag }
-func (g *testURLTestGroup) Now() string              { return g.now }
-func (g *testURLTestGroup) All() []string            { return append([]string(nil), g.members...) }
-func (g *testURLTestGroup) RefreshURLTestSelection() { g.refreshCount.Add(1) }
+func (g *testURLTestGroup) Tag() string { return g.tag }
+func (g *testURLTestGroup) Selected(string) adapter.Outbound {
+	if g.now == "" {
+		return nil
+	}
+	return &testURLTestOutbound{tag: g.now}
+}
+func (g *testURLTestGroup) AttachConnection(io.Closer) func() { return func() {} }
+func (g *testURLTestGroup) All() []string                     { return append([]string(nil), g.members...) }
+func (g *testURLTestGroup) RefreshURLTestSelection()          { g.refreshCount.Add(1) }
 
 type testURLTestOutboundManager struct {
 	adapter.OutboundManager

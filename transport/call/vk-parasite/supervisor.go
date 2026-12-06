@@ -102,7 +102,7 @@ func transportFailure(err error) *HC.TransportFailure {
 
 func transportFailureDomain(kind string) string {
 	switch kind {
-	case "captcha":
+	case "captcha", "anon_disabled":
 		return "AUTH"
 	case "credentials":
 		return "CREDENTIALS"

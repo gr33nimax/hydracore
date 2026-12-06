@@ -1,24 +1,25 @@
-# HydraCore 1.14.3 stable revision 1 release notes
+# HydraCore 1.14.6 stable revision 1 release notes
 
-This build carries the stable runtime fixes into the sing-box-extended
-`v1.14.3-extended-2.7.3` baseline. The stable revision is
-`hydracore-sbe-1.14.3-stable-1`; the Call transport and local TURN, DTLS and
-AmneziaWG patches are unchanged.
+This build merges the sing-box-extended `v1.14.6-extended-2.7.4` baseline into
+HydraCore (`hydracore-sbe-1.14.6-stable-1`) and updates the `vk_parasite` Call
+transport for current VK TURN restrictions.
 
-## Automatic route and runtime events
+## Upstream and runtime updates
 
-- Every new connection publishes its initial automatic route before background latency
-  probes start, including reconnects and configurations with background checks disabled.
-- Selection changes notify runtime observers after the choice is committed.
-- Runtime event subscriptions start before the initial snapshot is read and sent. Changes
-  made while that snapshot is being delivered remain queued for the client.
-- Probe budgets, tolerance and scoped resource cleanup retain the SBE 1.14.3 behaviour.
-
-## Release validation
-
-The release verifier accepts independent stable revision counters (`-stable-<n>`) and
-checks that the release version matches the pinned SBE baseline. Pending upstream merges
-are checked before committing, with committed ancestry verified afterwards.
+- Integrates sing-box `v1.14.6` and sing-box-extended `2.7.4` fixes across routing, DNS,
+  TLS/Reality, uTLS (`v1.9.0-alpha.1`), XHTTP, WireGuard, Sudoku, and NaiveProxy.
+- Adds autonomous VK Teams guest TURN credential minting and pending-aware disk caching
+  to `vk_parasite` (allowing empty `join_links` and automatically falling back when VK
+  returns `anonymous calls are disabled` errors `960`/`9005`, configurable via `vk_auth`).
+- Upgrades `vk_parasite` RTP obfuscation to 24-byte WebRTC RFC 8285 header extensions
+  (`abs-send-time` + `transport-wide-cc`), unified Opus audio / H.264 video stream
+  mimicry, and automatic codec rotation on 31-bit timestamp wrap, while preserving unwrap
+  compatibility with legacy RTP packets.
+- Preserves HydraCore's managed URL-test budgets, unavailable probe recording,
+  `store_selected` gate, Reality `spider_x` fallback, and runtime event sequencing.
+- Adapts `libbox` connection owner lookup to upstream's removal of `UseProcFS` while
+  retaining `UsePlatformConnectionOwnerFinder`, and aligns outbound groups with
+  network-aware `Selected(network)` selection.
 
 ## Compatibility and assets
 
@@ -31,6 +32,6 @@ Linux amd64 and arm64 archives, and a signed bundle manifest.
 
 ## Rollback
 
-The previous stable release is `hydracore-sbe-1.14.1-stable-1`, on the
-`v1.14.1-extended-2.7.2` baseline with the same wire version and client ABI.
+The previous stable release is `hydracore-sbe-1.14.3-stable-1` on the
+`v1.14.3-extended-2.7.3` baseline with the same wire version and client ABI.
 Earlier release history remains in `CHANGELOG.md`.

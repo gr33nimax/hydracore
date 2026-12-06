@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/transport/call/common"
@@ -27,12 +28,22 @@ const (
 	vkFloodControlCooldown     = 2 * time.Minute
 	authFailureWindow          = 10 * time.Second
 	authFailureThreshold       = 3
+
+	VKAuthModeAuto  = "auto"
+	VKAuthModeTeams = "teams"
+	VKAuthModeLinks = "links"
 )
+
+type TURNCredentialOptions struct {
+	VKAuthMode      string
+	CredentialsPath string
+}
 
 type cachedTURNCredentials struct {
 	server       TurnServer
 	expires      time.Time
 	refreshAfter time.Time
+	isTeams      bool
 }
 
 type vkControlPlaneLimiter struct {
@@ -48,51 +59,136 @@ func newVKControlPlaneLimiter() *vkControlPlaneLimiter {
 	return limiter
 }
 
-var sharedVKControlPlaneLimiter = newVKControlPlaneLimiter()
+var (
+	sharedVKControlPlaneLimiter = newVKControlPlaneLimiter()
+	sharedVKTeamsStore          = newVKTeamsStore("", true)
+)
 
 type TURNCredentialProvider struct {
-	dialer       N.Dialer
-	logger       logger.ContextLogger
-	mu           sync.Mutex
-	cache        map[string]cachedTURNCredentials
-	group        singleflight.Group
-	limiter      *vkControlPlaneLimiter
-	authFailures map[string][]time.Time
+	dialer           N.Dialer
+	logger           logger.ContextLogger
+	vkAuthMode       string
+	teamsStore       *vkTeamsStore
+	anonDisabled     atomic.Bool
+	mu               sync.Mutex
+	cache            map[string]cachedTURNCredentials
+	group            singleflight.Group
+	limiter          *vkControlPlaneLimiter
+	authFailures     map[string][]time.Time
+	teamsPostFactory func() (teamsPost, error)
+	fetchVKFunc      func(ctx context.Context, dialer N.Dialer, joinLink, displayName string, log logger.ContextLogger) (TurnServer, error)
 }
 
 func NewTURNCredentialProvider(dialer N.Dialer, log logger.ContextLogger) *TURNCredentialProvider {
+	return NewTURNCredentialProviderWithOptions(dialer, log, TURNCredentialOptions{})
+}
+
+func NewTURNCredentialProviderWithOptions(dialer N.Dialer, log logger.ContextLogger, options TURNCredentialOptions) *TURNCredentialProvider {
 	if log == nil {
 		log = logger.NOP()
+	}
+	teamsStore := sharedVKTeamsStore
+	if options.CredentialsPath != "" {
+		teamsStore = newVKTeamsStore(options.CredentialsPath, true)
 	}
 	provider := &TURNCredentialProvider{
 		dialer:       dialer,
 		logger:       log,
+		vkAuthMode:   normalizeVKAuthMode(options.VKAuthMode),
+		teamsStore:   teamsStore,
 		cache:        make(map[string]cachedTURNCredentials),
 		limiter:      sharedVKControlPlaneLimiter,
 		authFailures: make(map[string][]time.Time),
 	}
+	provider.teamsPostFactory = func() (teamsPost, error) {
+		return newTeamsPost(provider.dialer)
+	}
+	provider.fetchVKFunc = FetchTURNCredentials
 	return provider
+}
+
+func normalizeVKAuthMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", VKAuthModeAuto:
+		return VKAuthModeAuto
+	case VKAuthModeTeams:
+		return VKAuthModeTeams
+	case VKAuthModeLinks:
+		return VKAuthModeLinks
+	default:
+		return strings.ToLower(strings.TrimSpace(mode))
+	}
+}
+
+func (p *TURNCredentialProvider) shouldUseTeams(joinLink string) bool {
+	if strings.HasPrefix(joinLink, VKTeamsGroupPrefix) || joinLink == "" {
+		return true
+	}
+	if p.vkAuthMode == VKAuthModeTeams {
+		return true
+	}
+	if p.vkAuthMode != VKAuthModeLinks && p.anonDisabled.Load() {
+		return true
+	}
+	return false
+}
+
+func (p *TURNCredentialProvider) fetchTeams(ctx context.Context, joinLink string) (TurnServer, error) {
+	key := joinLink
+	if key == "" {
+		key = VKTeamsGroupPrefix + "group/0"
+	}
+	server, expiresAt, err := p.teamsStore.fetch(ctx, key, p.teamsPostFactory, time.Now, p.logger)
+	if err != nil {
+		return TurnServer{}, err
+	}
+	p.mu.Lock()
+	p.cache[joinLink] = cachedTURNCredentials{
+		server:  cloneTurnServer(server),
+		expires: expiresAt,
+		isTeams: true,
+	}
+	p.mu.Unlock()
+	return server, nil
 }
 
 func (p *TURNCredentialProvider) Fetch(ctx context.Context, joinLink string) (TurnServer, error) {
 	if server, loaded := p.cached(joinLink); loaded {
 		return server, nil
 	}
-	if err := p.floodControlError(time.Now()); err != nil {
-		return TurnServer{}, err
+	useTeams := p.shouldUseTeams(joinLink)
+	if !useTeams {
+		if err := p.floodControlError(time.Now()); err != nil {
+			return TurnServer{}, err
+		}
 	}
 	result := p.group.DoChan(joinLink, func() (any, error) {
 		if server, loaded := p.cached(joinLink); loaded {
 			return server, nil
+		}
+		if p.shouldUseTeams(joinLink) {
+			return p.fetchTeams(ctx, joinLink)
 		}
 		select {
 		case <-ctx.Done():
 			return TurnServer{}, ctx.Err()
 		case <-p.limiter.fetchGate:
 		}
-		defer func() { p.limiter.fetchGate <- struct{}{} }()
+		gateHeld := true
+		releaseGate := func() {
+			if gateHeld {
+				gateHeld = false
+				p.limiter.fetchGate <- struct{}{}
+			}
+		}
+		defer releaseGate()
+
 		if server, loaded := p.cached(joinLink); loaded {
 			return server, nil
+		}
+		if p.shouldUseTeams(joinLink) {
+			releaseGate()
+			return p.fetchTeams(ctx, joinLink)
 		}
 		if err := p.floodControlError(time.Now()); err != nil {
 			return TurnServer{}, err
@@ -100,8 +196,20 @@ func (p *TURNCredentialProvider) Fetch(ctx context.Context, joinLink string) (Tu
 		if err := p.waitForFetchSpacing(ctx, joinLink); err != nil {
 			return TurnServer{}, err
 		}
-		server, err := FetchTURNCredentials(ctx, p.dialer, joinLink, "HydraCore", p.logger)
+		fetchVK := p.fetchVKFunc
+		if fetchVK == nil {
+			fetchVK = FetchTURNCredentials
+		}
+		server, err := fetchVK(ctx, p.dialer, joinLink, "HydraCore", p.logger)
 		if err != nil {
+			if errors.Is(err, ErrVKAnonDisabled) && p.vkAuthMode != VKAuthModeLinks {
+				p.anonDisabled.Store(true)
+				if p.logger != nil {
+					p.logger.Warn("vk-auth: anonymous VK calls are disabled, falling back to VK Teams guest")
+				}
+				releaseGate()
+				return p.fetchTeams(ctx, joinLink)
+			}
 			if errors.Is(err, ErrVKFloodControl) {
 				p.activateFloodControl(time.Now())
 			}
@@ -126,6 +234,17 @@ func (p *TURNCredentialProvider) Fetch(ctx context.Context, joinLink string) (Tu
 	case <-ctx.Done():
 		return TurnServer{}, ctx.Err()
 	}
+}
+
+func (p *TURNCredentialProvider) Confirm(joinLink string) {
+	if p == nil || p.teamsStore == nil {
+		return
+	}
+	key := joinLink
+	if key == "" {
+		key = VKTeamsGroupPrefix + "group/0"
+	}
+	p.teamsStore.confirm(key, p.logger)
 }
 
 func (p *TURNCredentialProvider) activateFloodControl(now time.Time) {
@@ -181,9 +300,26 @@ func (p *TURNCredentialProvider) floodControlError(now time.Time) error {
 // Invalidate lets the next physical TURN connection obtain a new allocation
 // identity after a minimum reuse window. The window prevents several lanes
 // observing the same network handover from turning one transport failure into
-// a burst of VK control-plane joins.
+// a burst of VK control-plane joins. VK Teams guest credentials are dropped
+// immediately when TURN rejects them so the next connect mints a fresh guest.
 func (p *TURNCredentialProvider) Invalidate(joinLink string) {
 	p.mu.Lock()
+	entry, loaded := p.cache[joinLink]
+	isTeams := (loaded && entry.isTeams) || p.shouldUseTeams(joinLink)
+	if isTeams {
+		delete(p.authFailures, joinLink)
+		delete(p.cache, joinLink)
+		p.mu.Unlock()
+		if p.teamsStore != nil {
+			key := joinLink
+			if key == "" {
+				key = VKTeamsGroupPrefix + "group/0"
+			}
+			p.teamsStore.drop(key, p.logger)
+		}
+		p.group.Forget(joinLink)
+		return
+	}
 	now := time.Now()
 	failures := p.authFailures[joinLink][:0]
 	for _, observed := range p.authFailures[joinLink] {
@@ -198,7 +334,7 @@ func (p *TURNCredentialProvider) Invalidate(joinLink string) {
 		return
 	}
 	delete(p.authFailures, joinLink)
-	if entry, loaded := p.cache[joinLink]; loaded && time.Now().Before(entry.refreshAfter) {
+	if loaded && time.Now().Before(entry.refreshAfter) {
 		p.mu.Unlock()
 		return
 	}
@@ -278,6 +414,15 @@ func FetchTURNCredentials(
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
 		return TurnServer{}, err
+	}
+	var rawMap map[string]interface{}
+	if err = json.Unmarshal(raw, &rawMap); err == nil {
+		if okErr := vkCallsOKResponseError(rawMap); okErr != nil {
+			return TurnServer{}, okErr
+		}
+		if vkErr := vkCallsResponseError(rawMap); vkErr != nil {
+			return TurnServer{}, vkErr
+		}
 	}
 	var joined VKJoinResponse
 	if err = json.Unmarshal(raw, &joined); err != nil {

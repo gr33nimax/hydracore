@@ -5,6 +5,7 @@ package call
 import (
 	"context"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,6 +40,7 @@ type Outbound struct {
 	options      option.CallOutboundOptions
 	dialer       N.Dialer
 	bridge       *call.Bridge
+	startupError error
 	startHandler func()
 	await        chan struct{}
 	awaitOnce    sync.Once
@@ -58,6 +60,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if options.Platform == "" {
 		return nil, E.New("missing platform")
 	}
+	vkAuth := strings.ToLower(strings.TrimSpace(options.VKAuth))
+	switch vkAuth {
+	case "", "auto", "teams", "links":
+	default:
+		return nil, E.New("unsupported vk_auth mode: ", options.VKAuth)
+	}
 	if options.Mode == "vk_parasite" {
 		if options.Platform != "vk" {
 			return nil, E.New("call vk_parasite is only supported for vk")
@@ -65,13 +73,18 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		if !options.ServerOptions.Build().IsValid() || options.ServerPort == 0 {
 			return nil, E.New("missing server or server_port")
 		}
-		if len(options.JoinLinks) == 0 {
+		if vkAuth == "links" && len(options.JoinLinks) == 0 {
 			return nil, E.New("missing join_links")
 		}
 	} else if options.JoinLink == "" {
 		return nil, E.New("missing join_link")
 	}
-	outboundDialer, err := dialer.New(ctx, options.DialerOptions, true)
+	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
+		Context:          ctx,
+		Options:          options.DialerOptions,
+		RemoteIsDomain:   true,
+		ResolverOnDetour: true,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +107,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			Mode:                 options.Mode,
 			JoinLink:             options.JoinLink,
 			JoinLinks:            options.JoinLinks,
+			VKAuth:               vkAuth,
+			CredentialsPath:      options.CredentialsPath,
 			Server:               options.ServerOptions.Build(),
 			User:                 options.User,
 			UserPassword:         options.Password,
@@ -109,6 +124,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		})
 		if err != nil {
 			if !ob.closed.Load() {
+				ob.startupError = err
 				logger.ErrorContext(runCtx, err)
 			}
 			return
@@ -215,6 +231,9 @@ func (o *Outbound) awaitBridge(ctx context.Context) error {
 	case <-o.await:
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	if o.startupError != nil {
+		return o.startupError
 	}
 	if o.bridge == nil {
 		return E.New("call: tunnel not initialized")

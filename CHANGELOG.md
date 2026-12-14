@@ -1,5 +1,17 @@
 # Changelog
 
+## hydracore-sbe-1.14.9-stable-1
+
+- Promote `hydracore-sbe-1.14.9-debug-1` (sing-box-extended `v1.14.9-extended-2.7.5` baseline) to the stable branch.
+- Transport wire version 10 and client ABI 2 remain unchanged.
+
+## hydracore-sbe-1.14.9-debug-1
+
+- Merge sing-box-extended `v1.14.9-extended-2.7.5` (`4a77e8f9`) into HydraCore while preserving the `vk_parasite` Call transport and local TURN, DTLS, and WireGuard forks.
+- Combine upstream asynchronous `realityClientFallback` (timeout-bounded `http2.Transport.RoundTrip`) with HydraCore Reality `spider_x` fallback URL support.
+- Implement `adapter.PlatformInterface.UnderAppStore()` in `libbox`'s `platformInterfaceWrapper` (defaulting to `false` unless provided) so Android `PlatformInterface` clients remain compatible with client ABI 2.
+- Bring in upstream fixes for XHTTP/VLESS subscription parsing, DNS multiplexer keepalive and dead-connection recovery, `auto-redirect` forwarding/`rp_filter`, inbound TLS client auth and hot-reload, external UI ZIP path validation, Taildrop symlink checks, and goroutine/buffer leak fixes.
+
 ## hydracore-sbe-1.14.6-stable-1
 
 - Promote `hydracore-sbe-1.14.6-debug-1` (sing-box-extended `v1.14.6-extended-2.7.4` baseline and `vk_parasite` VK Teams guest TURN + WebRTC RTP obfuscation fixes) to the stable branch.

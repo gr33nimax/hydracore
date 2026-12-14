@@ -167,6 +167,13 @@ func (w *platformInterfaceWrapper) UnderNetworkExtension() bool {
 	return w.iif.UnderNetworkExtension()
 }
 
+func (w *platformInterfaceWrapper) UnderAppStore() bool {
+	if checker, ok := w.iif.(interface{ UnderAppStore() bool }); ok {
+		return checker.UnderAppStore()
+	}
+	return false
+}
+
 func (w *platformInterfaceWrapper) NetworkExtensionIncludeAllNetworks() bool {
 	return w.iif.IncludeAllNetworks()
 }

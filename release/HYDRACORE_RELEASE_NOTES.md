@@ -1,23 +1,22 @@
-# HydraCore 1.14.9 release notes
+# HydraCore 1.14.10 release notes
 
-This build merges the sing-box-extended `v1.14.9-extended-2.7.5` baseline into
-HydraCore (`hydracore-sbe-1.14.9-debug-1`).
+This build merges the sing-box-extended `v1.14.10-extended-2.7.6` baseline into
+HydraCore (`hydracore-sbe-1.14.10-debug-1`).
 
 ## Upstream and runtime updates
 
-- Integrates sing-box `v1.14.9` (including `1.14.7` and `1.14.8`) and
-  sing-box-extended `2.7.5` fixes across DNS multiplexing and TCP/TLS keepalive,
-  `auto-redirect` (`rp_filter`, marks, DNS hijack cleanup), `default_interface`,
-  REALITY async fallback, uTLS ALPS, OpenConnect, Cloudflared, Hysteria, Sudoku,
-  and subscription parsers (XHTTP and VLESS encryption).
-- Hardens TLS inbound client authentication and certificate hot-reload, external UI
-  ZIP extraction, Taildrop symlink containment, and v2ray/h2mux/KCP/sniffing
-  resource cleanup.
+- Integrates sing-box `v1.14.10` and sing-box-extended `2.7.6` fixes across
+  HTTP/2 and gRPC lite transports, `auto-redirect` and L3 NAT port exhaustion
+  recovery, WireGuard interface/resume/listen-port recovery, OpenVPN and
+  OpenConnect authentication and user routing, Tailscale shutdown and idle UDP
+  cleanup, cloudflared HTTP/QUIC handling, USB/IP transfers and hotplug, DNS
+  query cleanup, TLS certificate IP SANs, and route/DNS rule action validation.
+- Updates `github.com/shtorm-7/rmux` to `v1.0.2`, `tailscale` to
+  `extended-1.0.5`, and `sing` to `extended-1.2.4`.
 - Preserves HydraCore's `vk_parasite` Call transport, local TURN/DTLS/WireGuard
-  forks, managed URL-test budgets, Reality `spider_x` fallback, and runtime event
-  sequencing.
-- Keeps `libbox.PlatformInterface` compatible with client ABI 2 (`hydrabox`) while
-  satisfying upstream `adapter.PlatformInterface.UnderAppStore()`.
+  forks, issue template, contributing guide, and `HYDRACORE_BUILD_ROLE` libbox
+  build tag selection (retaining `with_ccm`/`with_ocm` tag compatibility while
+  upstream removed CCM and OCM services).
 
 ## Compatibility and assets
 
@@ -30,6 +29,6 @@ Linux amd64 and arm64 archives, and a signed bundle manifest.
 
 ## Rollback
 
-The previous stable release is `hydracore-sbe-1.14.6-stable-1` (and previous debug build
-`hydracore-sbe-1.14.6-debug-1`) on the `v1.14.6-extended-2.7.4` baseline with the same
+The previous stable release is `hydracore-sbe-1.14.9-stable-1` (and previous debug build
+`hydracore-sbe-1.14.9-debug-1`) on the `v1.14.9-extended-2.7.5` baseline with the same
 wire version and client ABI. Earlier release history remains in `CHANGELOG.md`.

@@ -1,5 +1,11 @@
 # Changelog
 
+## hydracore-sbe-1.14.10-debug-1
+
+- Merge sing-box-extended `v1.14.10-extended-2.7.6` (`e9c1af75`) into HydraCore while preserving the `vk_parasite` Call transport, local TURN/DTLS/WireGuard forks, HydraCore issue template, contributing guide, and `HYDRACORE_BUILD_ROLE` libbox build tag selection.
+- Bring in upstream fixes for HTTP/2 and gRPC lite transports, `auto-redirect` and L3 NAT port exhaustion recovery, WireGuard interface/resume/listen-port recovery, OpenVPN and OpenConnect authentication and user routing, Tailscale shutdown and idle UDP cleanup, cloudflared HTTP/QUIC handling, USB/IP transfers and hotplug, DNS query cleanup, TLS certificate IP SANs, and route/DNS rule action validation.
+- Update `github.com/shtorm-7/rmux` to `v1.0.2`, `github.com/shtorm-7/tailscale` to `extended-1.0.5`, and `github.com/shtorm-7/sing` to `extended-1.2.4`; upstream also removed CCM and OCM services.
+
 ## hydracore-sbe-1.14.9-debug-1
 
 - Merge sing-box-extended `v1.14.9-extended-2.7.5` (`4a77e8f9`) into HydraCore while preserving the `vk_parasite` Call transport and local TURN, DTLS, and WireGuard forks.

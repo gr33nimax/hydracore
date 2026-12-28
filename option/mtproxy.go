@@ -1,6 +1,7 @@
 package option
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/sagernet/sing/common/json/badoption"
@@ -25,6 +26,23 @@ type MTProxyInboundOptions struct {
 	DoppelGangerDRS             bool               `json:"doppelganger_drs,omitempty"`
 	ThrottleMaxConnections      uint               `json:"throttle_max_connections,omitempty"`
 	ThrottleCheckInterval       badoption.Duration `json:"throttle_check_interval,omitempty"`
+	AntiReplayMaxSize           uint               `json:"anti_replay_max_size,omitempty"`
+	AntiReplayErrorRate         float64            `json:"anti_replay_error_rate,omitempty"`
+	DisableAntiReplay           bool               `json:"disable_anti_replay,omitempty"`
+	Web                         *MTProxyWebOptions `json:"web,omitempty"`
+}
+
+type MTProxyWebOptions struct {
+	Mode           string                           `json:"mode,omitempty" enum:"off,hybrid,web-only"`
+	Listen         *badoption.Addr                  `json:"listen,omitempty"`
+	ListenPort     uint16                           `json:"listen_port,omitempty"`
+	Domain         string                           `json:"domain,omitempty"`
+	WSPath         string                           `json:"ws_path,omitempty"`
+	CheckOrigin    *bool                            `json:"check_origin,omitempty"`
+	MaxSessions    int                              `json:"max_sessions,omitempty"`
+	MaxStreams     int                              `json:"max_streams,omitempty"`
+	PublicDir      string                           `json:"public_dir,omitempty"`
+	TrustedProxies badoption.Listable[netip.Prefix] `json:"trusted_proxies,omitempty"`
 }
 
 func (o *MTProxyInboundOptions) GetConcurrency() uint {
@@ -70,7 +88,7 @@ func (o *MTProxyInboundOptions) GetDoppelGangerPerRaid() uint {
 }
 
 func (o *MTProxyInboundOptions) GetDoppelGangerEach() time.Duration {
-	if o.HandshakeTimeout == 0 {
+	if o.DoppelGangerEach == 0 {
 		return 6 * time.Hour
 	}
 	return o.DoppelGangerEach.Build()

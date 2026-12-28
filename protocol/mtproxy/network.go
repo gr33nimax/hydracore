@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/dolonet/mtg-multi/essentials"
 )
@@ -29,11 +30,15 @@ func (a *NetworkAdapter) DialContext(ctx context.Context, network, address strin
 	return essentials.WrapNetConn(conn), nil
 }
 
-func (a *NetworkAdapter) MakeHTTPClient(func(ctx context.Context, network, address string) (essentials.Conn, error)) *http.Client {
+func (a *NetworkAdapter) MakeHTTPClient(dialFunc func(ctx context.Context, network, address string) (essentials.Conn, error)) *http.Client {
+	dial := a.DialContext
+	if dialFunc != nil {
+		dial = dialFunc
+	}
 	return &http.Client{
-		Timeout: 10,
+		Timeout: 10 * time.Second,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return a.DialContext(ctx, network, addr)
+			return dial(ctx, network, addr)
 		}},
 	}
 }

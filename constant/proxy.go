@@ -57,6 +57,7 @@ const (
 	TypeResolved           = "resolved"
 	TypeSSMAPI             = "ssm-api"
 	TypeAPI                = "api"
+	TypeHydraCtl           = "hydractl"
 	TypeCCM                = "ccm"
 	TypeOCM                = "ocm"
 	TypeOOMKiller          = "oom-killer"

@@ -53,6 +53,7 @@ import (
 	remoteProvider "github.com/sagernet/sing-box/provider/remote"
 	"github.com/sagernet/sing-box/service/admin_panel"
 	"github.com/sagernet/sing-box/service/api"
+	"github.com/sagernet/sing-box/service/hydractl"
 	"github.com/sagernet/sing-box/service/manager"
 	"github.com/sagernet/sing-box/service/manager_api"
 	"github.com/sagernet/sing-box/service/node"
@@ -207,6 +208,7 @@ func ServiceRegistry() *service.Registry {
 	node.RegisterService(registry)
 	node_manager_api.RegisterService(registry)
 	api.RegisterService(registry)
+	hydractl.RegisterService(registry)
 	resolved.RegisterService(registry)
 	ssmapi.RegisterService(registry)
 

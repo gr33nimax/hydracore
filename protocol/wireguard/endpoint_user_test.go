@@ -87,3 +87,20 @@ func TestEndpointPeerUserConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestEndpointPeerUserRemovalAndReassignment(t *testing.T) {
+	ep := &Endpoint{}
+	ep.setPeerUsers([]option.WireGuardPeer{
+		{Name: "alice", AllowedIPs: badoption.Listable[netip.Prefix]{netip.MustParsePrefix("10.8.0.2/32")}},
+		{Name: "bob", AllowedIPs: badoption.Listable[netip.Prefix]{netip.MustParsePrefix("10.8.0.3/32")}},
+	})
+	require.Equal(t, "alice", ep.lookupPeerUser(netip.MustParseAddr("10.8.0.2")))
+	require.Equal(t, "bob", ep.lookupPeerUser(netip.MustParseAddr("10.8.0.3")))
+
+	// Remove bob and reassign 10.8.0.2 to carol.
+	ep.setPeerUsers([]option.WireGuardPeer{
+		{Name: "carol", AllowedIPs: badoption.Listable[netip.Prefix]{netip.MustParsePrefix("10.8.0.2/32")}},
+	})
+	require.Equal(t, "carol", ep.lookupPeerUser(netip.MustParseAddr("10.8.0.2")))
+	require.Equal(t, "", ep.lookupPeerUser(netip.MustParseAddr("10.8.0.3")))
+}

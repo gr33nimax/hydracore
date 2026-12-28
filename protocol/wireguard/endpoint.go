@@ -172,15 +172,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		ResolvePeer: func(domain string) ([]netip.Addr, error) {
 			return ep.dnsRouter.Lookup(ctx, domain, outboundDialer.(dialer.ResolveDialer).QueryOptions())
 		},
-		Peers: common.Map(options.Peers, func(it option.WireGuardPeer) wireguard.PeerOptions {
-			return wireguard.PeerOptions{
-				Endpoint:                    M.ParseSocksaddrHostPort(it.Address, it.Port),
-				PublicKey:                   it.PublicKey,
-				PreSharedKey:                it.PreSharedKey,
-				AllowedIPs:                  it.AllowedIPs,
-				PersistentKeepaliveInterval: it.PersistentKeepaliveInterval,
-			}
-		}),
+		Peers:                      toTransportPeers(options.Peers),
 		Workers:                    options.Workers,
 		PreallocatedBuffersPerPool: options.PreallocatedBuffersPerPool,
 		DisablePauses:              options.DisablePauses,
@@ -191,6 +183,26 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	ep.endpoint = wgEndpoint
 	return ep, nil
+}
+
+func toTransportPeers(peers []option.WireGuardPeer) []wireguard.PeerOptions {
+	return common.Map(peers, func(it option.WireGuardPeer) wireguard.PeerOptions {
+		return wireguard.PeerOptions{
+			Endpoint:                    M.ParseSocksaddrHostPort(it.Address, it.Port),
+			PublicKey:                   it.PublicKey,
+			PreSharedKey:                it.PreSharedKey,
+			AllowedIPs:                  it.AllowedIPs,
+			PersistentKeepaliveInterval: it.PersistentKeepaliveInterval,
+		}
+	})
+}
+
+func (w *Endpoint) UpdatePeers(peers []option.WireGuardPeer) error {
+	if err := w.endpoint.UpdatePeers(toTransportPeers(peers)); err != nil {
+		return err
+	}
+	w.setPeerUsers(peers)
+	return nil
 }
 
 // validateEndpointResourceLimits runs during endpoint construction, so both

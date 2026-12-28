@@ -34,6 +34,7 @@ type Endpoint struct {
 	tunDevice      Device
 	returnDevice   *returnDeviceWrapper
 	device         *device.Device
+	bind           conn.Bind
 	allowedIPs     *device.AllowedIPs
 	egressPool     *tun.UDPEgressPool
 	pause          pause.Manager
@@ -54,6 +55,151 @@ func configureWireGuardDevice(device ipcSetter, config string) error {
 	return nil
 }
 
+func parsePeerConfigs(rawPeers []PeerOptions) ([]peerConfig, []netip.Prefix, error) {
+	peers := make([]peerConfig, 0, len(rawPeers))
+	seen := make(map[string]struct{}, len(rawPeers))
+	var allowedPrefixBuilder netipx.IPSetBuilder
+	for peerIndex, rawPeer := range rawPeers {
+		peer := peerConfig{
+			allowedIPs: rawPeer.AllowedIPs,
+			keepalive:  rawPeer.PersistentKeepaliveInterval,
+		}
+		if rawPeer.Endpoint.Addr.IsValid() {
+			peer.endpoint = rawPeer.Endpoint.AddrPort()
+		} else if rawPeer.Endpoint.IsDomain() {
+			peer.destination = rawPeer.Endpoint
+		}
+		publicKeyBytes, err := base64.StdEncoding.DecodeString(rawPeer.PublicKey)
+		if err != nil {
+			return nil, nil, E.Cause(err, "decode public key for peer ", peerIndex)
+		}
+		if len(publicKeyBytes) != device.NoisePublicKeySize {
+			return nil, nil, E.New("invalid public key length for peer ", peerIndex, ": ", len(publicKeyBytes))
+		}
+		peer.publicKeyHex = hex.EncodeToString(publicKeyBytes)
+		if _, dup := seen[peer.publicKeyHex]; dup {
+			return nil, nil, E.New("duplicate public key for peer ", peerIndex)
+		}
+		seen[peer.publicKeyHex] = struct{}{}
+		if rawPeer.PreSharedKey != "" {
+			preSharedKeyBytes, err := base64.StdEncoding.DecodeString(rawPeer.PreSharedKey)
+			if err != nil {
+				return nil, nil, E.Cause(err, "decode pre shared key for peer ", peerIndex)
+			}
+			if len(preSharedKeyBytes) != device.NoisePresharedKeySize {
+				return nil, nil, E.New("invalid pre shared key length for peer ", peerIndex, ": ", len(preSharedKeyBytes))
+			}
+			peer.preSharedKeyHex = hex.EncodeToString(preSharedKeyBytes)
+		}
+		if len(rawPeer.AllowedIPs) == 0 {
+			return nil, nil, E.New("missing allowed ips for peer ", peerIndex)
+		}
+		for _, prefix := range rawPeer.AllowedIPs {
+			allowedPrefixBuilder.AddPrefix(prefix)
+		}
+		peers = append(peers, peer)
+	}
+	allowedIPSet, err := allowedPrefixBuilder.IPSet()
+	if err != nil {
+		return nil, nil, err
+	}
+	return peers, allowedIPSet.Prefixes(), nil
+}
+
+func (e *Endpoint) attachDomainPeerResolver(wgDevice *device.Device, bind conn.Bind, peer peerConfig) error {
+	if !peer.destination.IsDomain() || bind == nil {
+		return nil
+	}
+	var publicKey device.NoisePublicKey
+	common.Must(publicKey.FromHex(peer.publicKeyHex))
+	wgPeer, found := wgDevice.LookupActivePeer(publicKey)
+	if !found {
+		return E.New("missing configured peer: ", peer.destination)
+	}
+	destination := peer.destination
+	wgPeer.SetEndpointResolver(func() ([]conn.Endpoint, error) {
+		addresses, lookupErr := e.options.ResolvePeer(destination.Fqdn)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		endpoints := make([]conn.Endpoint, 0, len(addresses))
+		for _, address := range addresses {
+			target := netip.AddrPortFrom(address, destination.Port)
+			endpoint, parseErr := bind.ParseEndpoint(target.String())
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			endpoints = append(endpoints, endpoint)
+		}
+		return endpoints, nil
+	})
+	return nil
+}
+
+const zeroPresharedKeyHex = "0000000000000000000000000000000000000000000000000000000000000000"
+
+func buildPeerDiffIpc(oldPeers []peerConfig, newPeers []peerConfig) string {
+	oldByKey := make(map[string]peerConfig, len(oldPeers))
+	for _, peer := range oldPeers {
+		oldByKey[peer.publicKeyHex] = peer
+	}
+	newKeys := make(map[string]struct{}, len(newPeers))
+	for _, peer := range newPeers {
+		newKeys[peer.publicKeyHex] = struct{}{}
+	}
+	var ipc strings.Builder
+	for _, peer := range oldPeers {
+		if _, keep := newKeys[peer.publicKeyHex]; keep {
+			continue
+		}
+		ipc.WriteString("public_key=" + peer.publicKeyHex + "\nremove=true\n")
+	}
+	for _, peer := range newPeers {
+		ipc.WriteString("public_key=" + peer.publicKeyHex + "\n")
+		ipc.WriteString("replace_allowed_ips=true\n")
+		for _, allowedIP := range peer.allowedIPs {
+			ipc.WriteString("allowed_ip=" + allowedIP.String() + "\n")
+		}
+		if peer.endpoint.IsValid() {
+			ipc.WriteString("endpoint=" + peer.endpoint.String() + "\n")
+		}
+		oldPeer, existed := oldByKey[peer.publicKeyHex]
+		if peer.preSharedKeyHex != "" {
+			ipc.WriteString("preshared_key=" + peer.preSharedKeyHex + "\n")
+		} else if existed && oldPeer.preSharedKeyHex != "" {
+			ipc.WriteString("preshared_key=" + zeroPresharedKeyHex + "\n")
+		}
+		ipc.WriteString("persistent_keepalive_interval=" + F.ToString(peer.keepalive) + "\n")
+	}
+	return ipc.String()
+}
+
+func (e *Endpoint) UpdatePeers(rawPeers []PeerOptions) error {
+	newPeers, allowedAddresses, err := parsePeerConfigs(rawPeers)
+	if err != nil {
+		return err
+	}
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if e.device != nil {
+		diffIpc := buildPeerDiffIpc(e.peers, newPeers)
+		if diffIpc != "" {
+			if err = configureWireGuardDevice(e.device, diffIpc); err != nil {
+				return err
+			}
+		}
+		for _, peer := range newPeers {
+			if err = e.attachDomainPeerResolver(e.device, e.bind, peer); err != nil {
+				return err
+			}
+		}
+		e.allowedIPs = e.device.AllowedIPs()
+	}
+	e.peers = newPeers
+	e.allowedAddress = allowedAddresses
+	return nil
+}
+
 func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	if options.PrivateKey == "" {
 		return nil, E.New("missing private key")
@@ -67,45 +213,10 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	if options.ListenPort != 0 {
 		ipcConf += "\nlisten_port=" + F.ToString(options.ListenPort)
 	}
-	var peers []peerConfig
-	for peerIndex, rawPeer := range options.Peers {
-		peer := peerConfig{
-			allowedIPs: rawPeer.AllowedIPs,
-			keepalive:  rawPeer.PersistentKeepaliveInterval,
-		}
-		if rawPeer.Endpoint.Addr.IsValid() {
-			peer.endpoint = rawPeer.Endpoint.AddrPort()
-		} else if rawPeer.Endpoint.IsDomain() {
-			peer.destination = rawPeer.Endpoint
-		}
-		publicKeyBytes, err := base64.StdEncoding.DecodeString(rawPeer.PublicKey)
-		if err != nil {
-			return nil, E.Cause(err, "decode public key for peer ", peerIndex)
-		}
-		peer.publicKeyHex = hex.EncodeToString(publicKeyBytes)
-		if rawPeer.PreSharedKey != "" {
-			preSharedKeyBytes, err := base64.StdEncoding.DecodeString(rawPeer.PreSharedKey)
-			if err != nil {
-				return nil, E.Cause(err, "decode pre shared key for peer ", peerIndex)
-			}
-			peer.preSharedKeyHex = hex.EncodeToString(preSharedKeyBytes)
-		}
-		if len(rawPeer.AllowedIPs) == 0 {
-			return nil, E.New("missing allowed ips for peer ", peerIndex)
-		}
-		peers = append(peers, peer)
-	}
-	var allowedPrefixBuilder netipx.IPSetBuilder
-	for _, peer := range options.Peers {
-		for _, prefix := range peer.AllowedIPs {
-			allowedPrefixBuilder.AddPrefix(prefix)
-		}
-	}
-	allowedIPSet, err := allowedPrefixBuilder.IPSet()
+	peers, allowedAddresses, err := parsePeerConfigs(options.Peers)
 	if err != nil {
 		return nil, err
 	}
-	allowedAddresses := allowedIPSet.Prefixes()
 	if options.MTU == 0 {
 		options.MTU = 1408
 	}
@@ -187,34 +298,13 @@ func (e *Endpoint) Start(postStart bool) error {
 		return err
 	}
 	for _, peer := range e.peers {
-		if !peer.destination.IsDomain() {
-			continue
-		}
-		var publicKey device.NoisePublicKey
-		common.Must(publicKey.FromHex(peer.publicKeyHex))
-		wgPeer, found := wgDevice.LookupActivePeer(publicKey)
-		if !found {
+		if err = e.attachDomainPeerResolver(wgDevice, bind, peer); err != nil {
 			wgDevice.Close()
-			return E.New("missing configured peer: ", peer.destination)
+			return err
 		}
-		wgPeer.SetEndpointResolver(func() ([]conn.Endpoint, error) {
-			addresses, lookupErr := e.options.ResolvePeer(peer.destination.Fqdn)
-			if lookupErr != nil {
-				return nil, lookupErr
-			}
-			endpoints := make([]conn.Endpoint, 0, len(addresses))
-			for _, address := range addresses {
-				destination := netip.AddrPortFrom(address, peer.destination.Port)
-				endpoint, parseErr := bind.ParseEndpoint(destination.String())
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				endpoints = append(endpoints, endpoint)
-			}
-			return endpoints, nil
-		})
 	}
 	e.device = wgDevice
+	e.bind = bind
 	e.pause = service.FromContext[pause.Manager](e.options.Context)
 	if e.pause != nil {
 		e.pauseCallback = e.pause.RegisterCallback(e.onPauseUpdated)

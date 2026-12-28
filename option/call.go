@@ -89,8 +89,18 @@ type CallInboundOptions struct {
 	PeerReadQueuePackets int `json:"peer_read_queue_packets,omitempty"`
 	// Email and Password are used to re-authenticate with the dion.vc
 	// platform when the refresh cookie is missing or rejected.
-	Email    string `json:"email,omitempty"`
-	Password string `json:"password,omitempty"`
+	Email    string               `json:"email,omitempty"`
+	Password string               `json:"password,omitempty"`
+	RoomPool *CallRoomPoolOptions `json:"room_pool,omitempty"`
+}
+
+type CallRoomPoolOptions struct {
+	Enabled           bool               `json:"enabled,omitempty"`
+	Size              int                `json:"size,omitempty"`
+	RefreshInterval   badoption.Duration `json:"refresh_interval,omitempty"`
+	ProbeInterval     badoption.Duration `json:"probe_interval,omitempty"`
+	ConfirmationDelay badoption.Duration `json:"confirmation_delay,omitempty"`
+	PeerID            string             `json:"peer_id,omitempty"`
 }
 
 type CallUser struct {

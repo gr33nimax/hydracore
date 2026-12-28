@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/call"
+	"github.com/sagernet/sing-box/transport/call/vk"
 	vkparasite "github.com/sagernet/sing-box/transport/call/vk-parasite"
 	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/bufio/deadline"
@@ -30,6 +31,8 @@ func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.CallInboundOptions](registry, C.TypeCall, NewInbound)
 }
 
+var _ H.CallsPoolManager = (*Inbound)(nil)
+
 type Inbound struct {
 	inbound.Adapter
 	ctx      context.Context
@@ -40,6 +43,7 @@ type Inbound struct {
 	bridge   *call.Bridge
 	listener *listener.Listener
 	server   *vkparasite.Server
+	roomPool *vk.RoomPool
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.CallInboundOptions) (adapter.Inbound, error) {
@@ -110,6 +114,41 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		if err != nil {
 			return nil, err
 		}
+		poolOpts := vk.RoomPoolOptions{
+			AutoStart: options.RoomPool != nil && options.RoomPool.Enabled,
+		}
+		if options.RoomPool != nil {
+			poolOpts.Size = options.RoomPool.Size
+			poolOpts.RefreshInterval = time.Duration(options.RoomPool.RefreshInterval)
+			poolOpts.ProbeInterval = time.Duration(options.RoomPool.ProbeInterval)
+			poolOpts.ConfirmationDelay = time.Duration(options.RoomPool.ConfirmationDelay)
+			poolOpts.PeerID = options.RoomPool.PeerID
+		}
+		dnsRouter := service.FromContext[adapter.DNSRouter](ctx)
+		var lookupHost vk.HostLookupFunc
+		if dnsRouter != nil {
+			lookupHost = func(lookupCtx context.Context, host string) ([]string, error) {
+				addrs, lookupErr := dnsRouter.Lookup(lookupCtx, host, adapter.DNSQueryOptions{})
+				if lookupErr != nil {
+					return nil, lookupErr
+				}
+				out := make([]string, 0, len(addrs))
+				for _, addr := range addrs {
+					out = append(out, addr.String())
+				}
+				return out, nil
+			}
+		}
+		roomClient := vk.NewDefaultRoomClient(h.dialer, lookupHost, logger)
+		h.roomPool, err = vk.NewRoomPool(ctx, roomClient, logger, poolOpts)
+		if err != nil {
+			return nil, err
+		}
+		if len(options.Cookies) > 0 {
+			if seedErr := h.roomPool.SeedCredentials(options.Cookies.Header()); seedErr != nil {
+				return nil, seedErr
+			}
+		}
 	}
 	return h, nil
 }
@@ -119,14 +158,17 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		scope.Add(h.Close)
 	}
 	if h.server != nil {
-		if stage != adapter.StartStateStart {
-			return nil
+		if stage == adapter.StartStateStart {
+			packetConn, err := h.listener.ListenUDP()
+			if err != nil {
+				return err
+			}
+			return h.server.Start(packetConn)
 		}
-		packetConn, err := h.listener.ListenUDP()
-		if err != nil {
-			return err
+		if stage == adapter.StartStatePostStart && h.roomPool != nil {
+			h.roomPool.Start()
 		}
-		return h.server.Start(packetConn)
+		return nil
 	}
 	if stage != adapter.StartStatePostStart {
 		return nil
@@ -137,8 +179,15 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 
 func (h *Inbound) Close() error {
 	if h.server != nil {
+		var poolErr error
+		if h.roomPool != nil {
+			poolErr = h.roomPool.Close()
+		}
 		serverErr := h.server.Close()
 		listenerErr := h.listener.Close()
+		if poolErr != nil {
+			return poolErr
+		}
 		if serverErr != nil {
 			return serverErr
 		}
@@ -148,6 +197,40 @@ func (h *Inbound) Close() error {
 		return nil
 	}
 	return h.bridge.Close()
+}
+
+func (h *Inbound) PoolStatus() H.CallsRoomPoolStatus {
+	if h.roomPool == nil {
+		return H.CallsRoomPoolStatus{
+			Tag:        h.Tag(),
+			State:      "unconfigured",
+			AuthState:  "missing",
+			JoinLinks:  []string{},
+			JoinTokens: []string{},
+			Slots:      []H.CallsRoomSlotStatus{},
+		}
+	}
+	status := h.roomPool.Status()
+	status.Tag = h.Tag()
+	return status
+}
+
+func (h *Inbound) SetPoolCredentials(ctx context.Context, cookieHeader string, validate bool, bootstrap bool) (H.CallsRoomPoolStatus, error) {
+	if h.roomPool == nil {
+		return h.PoolStatus(), E.New("call inbound is not in vk_parasite server mode")
+	}
+	status, err := h.roomPool.SetCredentials(ctx, cookieHeader, validate, bootstrap)
+	status.Tag = h.Tag()
+	return status, err
+}
+
+func (h *Inbound) RotatePool(ctx context.Context, slot int) (H.CallsRoomPoolStatus, error) {
+	if h.roomPool == nil {
+		return h.PoolStatus(), E.New("call inbound is not in vk_parasite server mode")
+	}
+	status, err := h.roomPool.Rotate(ctx, slot)
+	status.Tag = h.Tag()
+	return status, err
 }
 
 func (h *Inbound) UpdateUsers(users []option.CallUser) error {

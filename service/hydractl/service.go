@@ -86,6 +86,9 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 	mux.HandleFunc("POST /sessions/kick", s.handleSessionsKick)
 	mux.HandleFunc("DELETE /sessions/{id}", s.handleSessionDelete)
 	mux.HandleFunc("POST /users/sync", s.handleUsersSync)
+	mux.HandleFunc("GET /calls/pool", s.handleCallsPool)
+	mux.HandleFunc("POST /calls/credentials", s.handleCallsCredentials)
+	mux.HandleFunc("POST /calls/rotate", s.handleCallsRotate)
 	s.httpServer = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,

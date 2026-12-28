@@ -67,6 +67,10 @@ type basicAuthUserUpdater interface {
 	UpdateUsers([]auth.User)
 }
 
+type shadowTLSUserUpdater interface {
+	UpdateUsersE([]option.ShadowTLSUser) error
+}
+
 type wireguardPeerUpdater interface {
 	UpdatePeers([]option.WireGuardPeer) error
 }
@@ -362,6 +366,20 @@ func (s *Service) syncTarget(ctx context.Context, req usersSyncRequest) (usersSy
 		for _, item := range users {
 			if item.Username != "" {
 				keepUsers[item.Username] = struct{}{}
+			}
+		}
+	case shadowTLSUserUpdater:
+		users, err := decodeSlice[option.ShadowTLSUser](ctx, req.Users)
+		if err != nil {
+			return usersSyncResponse{}, &syncError{status: http.StatusBadRequest, err: err}
+		}
+		if err = u.UpdateUsersE(users); err != nil {
+			return usersSyncResponse{}, &syncError{status: http.StatusBadRequest, err: err}
+		}
+		synced = len(users)
+		for _, item := range users {
+			if item.Name != "" {
+				keepUsers[item.Name] = struct{}{}
 			}
 		}
 	default:

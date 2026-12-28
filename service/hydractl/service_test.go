@@ -76,6 +76,19 @@ func (i *stubShadowsocksInbound) UpdateUsers(users []string, passwords []string)
 	return nil
 }
 
+type stubShadowTLSInbound struct {
+	stubInbound
+	mu    sync.Mutex
+	users []option.ShadowTLSUser
+}
+
+func (i *stubShadowTLSInbound) UpdateUsersE(users []option.ShadowTLSUser) error {
+	i.mu.Lock()
+	i.users = users
+	i.mu.Unlock()
+	return nil
+}
+
 type stubInboundManager struct {
 	items map[string]adapter.Inbound
 }
@@ -453,7 +466,8 @@ func TestHydraCtlUsersSync(t *testing.T) {
 	vlessIn := &stubVLESSInbound{stubInbound: stubInbound{tag: "vless-in", typ: "vless"}}
 	naiveIn := &stubBasicAuthInbound{stubInbound: stubInbound{tag: "naive-in", typ: "naive"}}
 	ssIn := &stubShadowsocksInbound{stubInbound: stubInbound{tag: "ss-in", typ: "shadowsocks"}}
-	unsupportedIn := &stubInbound{tag: "shadowtls-in", typ: "shadowtls"}
+	stlsIn := &stubShadowTLSInbound{stubInbound: stubInbound{tag: "shadowtls-in", typ: "shadowtls"}}
+	unsupportedIn := &stubInbound{tag: "mieru-in", typ: "mieru"}
 	wgEp := &stubEndpoint{tag: "wg-in", typ: "wireguard"}
 
 	svc, _, _ := startTestHydraCtl(t, sockPath,
@@ -461,7 +475,8 @@ func TestHydraCtlUsersSync(t *testing.T) {
 			"vless-in":     vlessIn,
 			"naive-in":     naiveIn,
 			"ss-in":        ssIn,
-			"shadowtls-in": unsupportedIn,
+			"shadowtls-in": stlsIn,
+			"mieru-in":     unsupportedIn,
 		},
 		map[string]adapter.Endpoint{
 			"wg-in": wgEp,
@@ -521,6 +536,20 @@ func TestHydraCtlUsersSync(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, []string{"eve"}, ssIn.users)
 
+	// Sync shadowtls-in kicks removed user.
+	s1, s2 := net.Pipe()
+	defer s2.Close()
+	tracker.RoutedConnection(context.Background(), s1, adapter.InboundContext{Inbound: "shadowtls-in", User: "old-stls"}, nil, stubOutbound{tag: "direct"})
+	status, body = doJSON(t, client, "POST", "/users/sync", map[string]any{
+		"tag":   "shadowtls-in",
+		"users": []map[string]any{{"name": "new-stls", "password": "stls-secret"}},
+	})
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal(body, &resp))
+	require.Equal(t, 1, resp.Synced)
+	require.Equal(t, 1, resp.Kicked)
+	require.Equal(t, []option.ShadowTLSUser{{Name: "new-stls", Password: "stls-secret"}}, stlsIn.users)
+
 	// Sync wg-in via "peers" kicks removed peer-old.
 	status, body = doJSON(t, client, "POST", "/users/sync", map[string]any{
 		"tag": "wg-in",
@@ -540,7 +569,7 @@ func TestHydraCtlUsersSync(t *testing.T) {
 	// 404 / 501 / 400 error codes.
 	status, _ = doJSON(t, client, "POST", "/users/sync", map[string]any{"tag": "missing", "users": []any{}})
 	require.Equal(t, http.StatusNotFound, status)
-	status, _ = doJSON(t, client, "POST", "/users/sync", map[string]any{"tag": "shadowtls-in", "users": []any{}})
+	status, _ = doJSON(t, client, "POST", "/users/sync", map[string]any{"tag": "mieru-in", "users": []any{}})
 	require.Equal(t, http.StatusNotImplemented, status)
 	status, _ = doJSON(t, client, "POST", "/users/sync", map[string]any{"tag": "vless-in", "users": "not-array"})
 	require.Equal(t, http.StatusBadRequest, status)

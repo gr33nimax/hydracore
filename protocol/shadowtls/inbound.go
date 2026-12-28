@@ -2,7 +2,10 @@ package shadowtls
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net"
+	"sync/atomic"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/inbound"
@@ -29,8 +32,34 @@ type Inbound struct {
 	router     adapter.Router
 	logger     logger.ContextLogger
 	listener   *listener.Listener
-	service    *shadowtls.Service
+	baseConfig shadowtls.ServiceConfig
+	service    atomic.Pointer[shadowtls.Service]
 	references []string
+}
+
+func buildShadowTLSService(base shadowtls.ServiceConfig, users []option.ShadowTLSUser) (*shadowtls.Service, error) {
+	cfg := base
+	if cfg.Version == 3 {
+		if len(users) == 0 {
+			var dummy [32]byte
+			if _, err := rand.Read(dummy[:]); err != nil {
+				return nil, err
+			}
+			cfg.Users = []shadowtls.User{{
+				Name:     "",
+				Password: hex.EncodeToString(dummy[:]),
+			}}
+		} else {
+			cfg.Users = common.Map(users, func(it option.ShadowTLSUser) shadowtls.User {
+				return shadowtls.User(it)
+			})
+		}
+	} else {
+		cfg.Users = common.Map(users, func(it option.ShadowTLSUser) shadowtls.User {
+			return shadowtls.User(it)
+		})
+	}
+	return shadowtls.NewService(cfg)
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.ShadowTLSInboundOptions) (adapter.Inbound, error) {
@@ -74,12 +103,9 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.Handshake.Detour != "" {
 		inbound.references = append(inbound.references, options.Handshake.Detour)
 	}
-	service, err := shadowtls.NewService(shadowtls.ServiceConfig{
+	baseConfig := shadowtls.ServiceConfig{
 		Version:  options.Version,
 		Password: options.Password,
-		Users: common.Map(options.Users, func(it option.ShadowTLSUser) shadowtls.User {
-			return shadowtls.User(it)
-		}),
 		Handshake: shadowtls.HandshakeConfig{
 			Server: options.Handshake.ServerOptions.Build(),
 			Dialer: handshakeDialer,
@@ -89,11 +115,13 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		WildcardSNI:            shadowtls.WildcardSNI(options.WildcardSNI),
 		Handler:                (*inboundHandler)(inbound),
 		Logger:                 logger,
-	})
+	}
+	service, err := buildShadowTLSService(baseConfig, options.Users)
 	if err != nil {
 		return nil, err
 	}
-	inbound.service = service
+	inbound.baseConfig = baseConfig
+	inbound.service.Store(service)
 	inbound.listener = listener.New(listener.Options{
 		Context:           ctx,
 		Logger:            logger,
@@ -102,6 +130,24 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		ConnectionHandler: inbound,
 	})
 	return inbound, nil
+}
+
+func (h *Inbound) UpdateUsersE(users []option.ShadowTLSUser) error {
+	if h.baseConfig.Version != 3 {
+		return E.New("shadowtls hot user sync requires version 3")
+	}
+	service, err := buildShadowTLSService(h.baseConfig, users)
+	if err != nil {
+		return err
+	}
+	h.service.Store(service)
+	return nil
+}
+
+func (h *Inbound) UpdateUsers(users []option.ShadowTLSUser) {
+	if err := h.UpdateUsersE(users); err != nil {
+		h.logger.Error(E.Cause(err, "update users"))
+	}
 }
 
 func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -117,7 +163,7 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
-	err := h.service.NewConnection(adapter.WithContext(log.ContextWithNewID(ctx), &metadata), conn, metadata.Source, metadata.Destination, onClose)
+	err := h.service.Load().NewConnection(adapter.WithContext(log.ContextWithNewID(ctx), &metadata), conn, metadata.Source, metadata.Destination, onClose)
 	N.CloseOnHandshakeFailure(conn, onClose, err)
 	if err != nil {
 		if E.IsClosedOrCanceled(err) {

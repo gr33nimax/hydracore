@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -34,17 +35,19 @@ func RegisterService(registry *boxService.Registry) {
 
 type Service struct {
 	boxService.Adapter
-	ctx        context.Context
-	logger     log.ContextLogger
-	createdAt  time.Time
-	socketPath string
-	socketMode os.FileMode
-	router     adapter.Router
-	inbounds   adapter.InboundManager
-	endpoints  adapter.EndpointManager
-	tracker    *Tracker
-	httpServer *http.Server
-	listener   net.Listener
+	ctx         context.Context
+	logger      log.ContextLogger
+	createdAt   time.Time
+	socketPath  string
+	socketMode  os.FileMode
+	router      adapter.Router
+	inbounds    adapter.InboundManager
+	endpoints   adapter.EndpointManager
+	tracker     *Tracker
+	warpProber  hydracore.WarpProber
+	warpProbeMu sync.Mutex
+	httpServer  *http.Server
+	listener    net.Listener
 }
 
 func parseSocketMode(raw string) (os.FileMode, error) {
@@ -78,6 +81,7 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 		inbounds:   service.FromContext[adapter.InboundManager](ctx),
 		endpoints:  service.FromContext[adapter.EndpointManager](ctx),
 		tracker:    NewTracker(),
+		warpProber: newDefaultWarpProber(ctx, logger),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.handleHealth)
@@ -89,6 +93,7 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 	mux.HandleFunc("GET /calls/pool", s.handleCallsPool)
 	mux.HandleFunc("POST /calls/credentials", s.handleCallsCredentials)
 	mux.HandleFunc("POST /calls/rotate", s.handleCallsRotate)
+	mux.HandleFunc("POST /warp/probe", s.handleWarpProbe)
 	s.httpServer = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
@@ -49,12 +50,19 @@ type Inbound struct {
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TrustTunnelInboundOptions) (adapter.Inbound, error) {
-	if options.TLS == nil || !options.TLS.Enabled {
-		return nil, C.ErrTLSRequired
-	}
 	networkList := options.Network.Build()
 	if len(networkList) == 0 {
 		networkList = []string{N.NetworkTCP}
+	}
+	tlsEnabled := options.TLS != nil && options.TLS.Enabled
+	if common.Contains(networkList, N.NetworkUDP) && !tlsEnabled {
+		return nil, C.ErrTLSRequired
+	}
+	if !tlsEnabled {
+		listenAddr := options.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1}))
+		if !listenAddr.IsLoopback() {
+			logger.Warn("trusttunnel TCP running in plaintext h2c mode on non-loopback address ", listenAddr, "; ensure TLS is terminated upstream")
+		}
 	}
 	inbound := &Inbound{
 		Adapter: inbound.NewAdapter(C.TypeTrustTunnel, tag),
@@ -90,16 +98,7 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	scope.Add(h.listener.Close)
 	var err error
 	if common.Contains(h.network, N.NetworkTCP) {
-		h.httpTLSConfig, err = tls.NewServer(h.ctx, h.logger, common.PtrValueOrDefault(h.options.TLS))
-		if err != nil {
-			return err
-		}
-		if len(h.httpTLSConfig.NextProtos()) == 0 {
-			h.httpTLSConfig.SetNextProtos([]string{http2.NextProtoTLS})
-		} else if !common.Contains(h.httpTLSConfig.NextProtos(), http2.NextProtoTLS) {
-			h.httpTLSConfig.SetNextProtos(append([]string{http2.NextProtoTLS}, h.httpTLSConfig.NextProtos()...))
-		}
-		listener, err := h.listener.ListenTCP()
+		tcpListener, err := h.listener.ListenTCP()
 		if err != nil {
 			return err
 		}
@@ -114,15 +113,27 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				return h.ctx
 			},
 		}
-		err = h.httpTLSConfig.Start()
-		if err != nil {
-			return err
+		serveListener := tcpListener
+		if h.options.TLS != nil && h.options.TLS.Enabled {
+			h.httpTLSConfig, err = tls.NewServer(h.ctx, h.logger, common.PtrValueOrDefault(h.options.TLS))
+			if err != nil {
+				return err
+			}
+			if len(h.httpTLSConfig.NextProtos()) == 0 {
+				h.httpTLSConfig.SetNextProtos([]string{http2.NextProtoTLS})
+			} else if !common.Contains(h.httpTLSConfig.NextProtos(), http2.NextProtoTLS) {
+				h.httpTLSConfig.SetNextProtos(append([]string{http2.NextProtoTLS}, h.httpTLSConfig.NextProtos()...))
+			}
+			err = h.httpTLSConfig.Start()
+			if err != nil {
+				return err
+			}
+			scope.Add(h.httpTLSConfig.Close)
+			serveListener = aTLS.NewListener(tcpListener, h.httpTLSConfig)
 		}
-		scope.Add(h.httpTLSConfig.Close)
 		scope.Add(h.httpServer.Close)
-		listener = aTLS.NewListener(listener, h.httpTLSConfig)
 		go func() {
-			sErr := h.httpServer.Serve(listener)
+			sErr := h.httpServer.Serve(serveListener)
 			if sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
 				h.logger.Error("HTTP server error: ", sErr)
 			}

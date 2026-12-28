@@ -179,7 +179,12 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			hostPort = request.Host
 		}
 	}
-	source := sHttp.SourceAddress(request)
+	var source M.Socksaddr
+	if len(n.options.TrustedProxies) > 0 {
+		source = listener.TrustedHTTPClientAddr(request, n.options.TrustedProxies)
+	} else {
+		source = sHttp.SourceAddress(request)
+	}
 	destination := M.ParseSocksaddr(hostPort).Unwrap()
 
 	if hijacker, isHijacker := writer.(http.Hijacker); isHijacker {

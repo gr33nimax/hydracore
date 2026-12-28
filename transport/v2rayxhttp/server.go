@@ -20,6 +20,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/congestion"
 	"github.com/sagernet/sing-box/common/kmutex"
+	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/common/xray/buf"
 	"github.com/sagernet/sing-box/common/xray/signal/done"
@@ -173,7 +174,22 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			Port: remoteAddr.(*net.TCPAddr).Port,
 		}
 	}
-	if forwardedFor := request.Header.Get("X-Forwarded-For"); forwardedFor != "" {
+	if trusted := listener.TrustedProxiesFromContext(s.ctx); len(trusted) > 0 {
+		clientAddr := listener.TrustedHTTPClientAddr(request, trusted)
+		if clientAddr.IsIP() {
+			if request.ProtoMajor == 3 {
+				remoteAddr = &net.UDPAddr{
+					IP:   clientAddr.Addr.AsSlice(),
+					Port: int(clientAddr.Port),
+				}
+			} else {
+				remoteAddr = &net.TCPAddr{
+					IP:   clientAddr.Addr.AsSlice(),
+					Port: int(clientAddr.Port),
+				}
+			}
+		}
+	} else if forwardedFor := request.Header.Get("X-Forwarded-For"); forwardedFor != "" {
 		if slices.ContainsFunc(s.options.TrustedXForwardedFor, func(key string) bool {
 			return len(request.Header.Values(key)) > 0
 		}) {

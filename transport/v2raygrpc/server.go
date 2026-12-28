@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -58,12 +59,16 @@ func (s *Server) Tun(server GunService_TunServer) error {
 		source = M.SocksaddrFromNet(remotePeer.Addr)
 	}
 	if grpcMetadata, loaded := gM.FromIncomingContext(server.Context()); loaded {
-		forwardFrom := strings.Join(grpcMetadata.Get("X-Forwarded-For"), ",")
-		if forwardFrom != "" {
-			for from := range strings.SplitSeq(forwardFrom, ",") {
-				originAddr := M.ParseSocksaddr(from)
-				if originAddr.IsValid() {
-					source = originAddr.Unwrap()
+		if trusted := listener.TrustedProxiesFromContext(s.ctx); len(trusted) > 0 {
+			source = listener.TrustedForwardedClientAddr(source, grpcMetadata.Get("X-Forwarded-For"), trusted)
+		} else {
+			forwardFrom := strings.Join(grpcMetadata.Get("X-Forwarded-For"), ",")
+			if forwardFrom != "" {
+				for from := range strings.SplitSeq(forwardFrom, ",") {
+					originAddr := M.ParseSocksaddr(from)
+					if originAddr.IsValid() {
+						source = originAddr.Unwrap()
+					}
 				}
 			}
 		}

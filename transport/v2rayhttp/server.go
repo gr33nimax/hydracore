@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/tls"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
@@ -103,7 +104,12 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 	}
 
-	source := sHttp.SourceAddress(request)
+	var source M.Socksaddr
+	if trusted := listener.TrustedProxiesFromContext(s.ctx); len(trusted) > 0 {
+		source = listener.TrustedHTTPClientAddr(request, trusted)
+	} else {
+		source = sHttp.SourceAddress(request)
+	}
 	if h, ok := writer.(http.Hijacker); ok {
 		if request.ContentLength > buf.MaxPooledBufferSize {
 			s.invalidRequest(writer, request, http.StatusRequestEntityTooLarge, E.New("request body too large: ", request.ContentLength))

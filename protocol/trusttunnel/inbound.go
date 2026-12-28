@@ -107,7 +107,7 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		protocols.SetHTTP1(true)
 		protocols.SetUnencryptedHTTP2(true)
 		h.httpServer = &http.Server{
-			Handler:     h.service,
+			Handler:     h.httpHandler(),
 			IdleTimeout: trusttunnel.DefaultSessionTimeout,
 			Protocols:   protocols,
 			BaseContext: func(net.Listener) context.Context {
@@ -176,6 +176,25 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}()
 	}
 	return nil
+}
+
+func (h *Inbound) httpHandler() http.Handler {
+	if len(h.options.TrustedProxies) == 0 {
+		return h.service
+	}
+	trusted := h.options.TrustedProxies
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		clientAddr := listener.TrustedHTTPClientAddr(request, trusted)
+		if clientAddr.IsValid() {
+			resolved := clientAddr.String()
+			if resolved != request.RemoteAddr {
+				cloned := request.Clone(request.Context())
+				cloned.RemoteAddr = resolved
+				request = cloned
+			}
+		}
+		h.service.ServeHTTP(writer, request)
+	})
 }
 
 func (h *Inbound) UpdateUsers(users []option.TrustTunnelUser) {

@@ -84,6 +84,9 @@ func (l *Listener) ListenTCP() (net.Listener, error) {
 	if followInterface != nil {
 		followInterface(tcpListener.(syscall.Conn))
 	}
+	if len(l.listenOptions.ProxyProtocolTrusted) > 0 {
+		tcpListener = wrapProxyV2Listener(tcpListener, l.listenOptions.ProxyProtocolTrusted)
+	}
 	l.logger.Notice("tcp server started at ", tcpListener.Addr())
 	l.tcpListener = tcpListener
 	return tcpListener, err
@@ -91,10 +94,7 @@ func (l *Listener) ListenTCP() (net.Listener, error) {
 
 func (l *Listener) loopTCPIn() {
 	tcpListener := l.tcpListener
-	var (
-		metadata    adapter.InboundContext
-		acceptDelay time.Duration
-	)
+	var acceptDelay time.Duration
 	for {
 		conn, err := tcpListener.Accept()
 		if err != nil {
@@ -117,12 +117,20 @@ func (l *Listener) loopTCPIn() {
 			return
 		}
 		acceptDelay = 0
-		//nolint:staticcheck
-		metadata.InboundDetour = l.listenOptions.Detour
-		metadata.Source = M.SocksaddrFromNet(conn.RemoteAddr()).Unwrap()
-		metadata.OriginDestination = M.SocksaddrFromNet(conn.LocalAddr()).Unwrap()
-		ctx := log.ContextWithNewID(l.ctx)
-		l.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
-		go l.connHandler.NewConnection(ctx, conn, metadata, nil)
+		go func(conn net.Conn) {
+			ctx := log.ContextWithNewID(l.ctx)
+			if err := UnwrapProxyV2(conn); err != nil {
+				l.logger.ErrorContext(ctx, E.Cause(err, "unwrap PROXY protocol v2 from ", conn.RemoteAddr()))
+				_ = conn.Close()
+				return
+			}
+			var metadata adapter.InboundContext
+			//nolint:staticcheck
+			metadata.InboundDetour = l.listenOptions.Detour
+			metadata.Source = M.SocksaddrFromNet(conn.RemoteAddr()).Unwrap()
+			metadata.OriginDestination = M.SocksaddrFromNet(conn.LocalAddr()).Unwrap()
+			l.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
+			l.connHandler.NewConnection(ctx, conn, metadata, nil)
+		}(conn)
 	}
 }

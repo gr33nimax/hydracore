@@ -249,6 +249,19 @@ func validateEndpointResourceLimits(options option.WireGuardEndpointOptions) err
 			return E.New("wireguard amnezia ", padding.name, " must be between 0 and ", maxAmneziaPacketPaddingBytes)
 		}
 	}
+	for _, headerRange := range []struct {
+		name  string
+		value *badoption.Range[uint32]
+	}{
+		{"h1", amnezia.H1},
+		{"h2", amnezia.H2},
+		{"h3", amnezia.H3},
+		{"h4", amnezia.H4},
+	} {
+		if headerRange.value != nil && headerRange.value.From > headerRange.value.To {
+			return E.New("wireguard amnezia ", headerRange.name, " range must be ordered (from <= to)")
+		}
+	}
 	if amnezia.HeaderProtectionKey != "" {
 		key, err := base64.StdEncoding.DecodeString(amnezia.HeaderProtectionKey)
 		if err != nil || len(key) != amneziaHeaderKeyBytes {

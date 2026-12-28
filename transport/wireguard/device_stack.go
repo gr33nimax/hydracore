@@ -31,6 +31,7 @@ import (
 var _ Device = (*stackDevice)(nil)
 
 type stackDevice struct {
+	name           string
 	stack          *stack.Stack
 	mtu            uint32
 	events         chan wgTun.Event
@@ -46,7 +47,12 @@ type stackDevice struct {
 }
 
 func newStackDevice(options DeviceOptions) (*stackDevice, error) {
+	name := options.Name
+	if name == "" {
+		name = "sing-box"
+	}
 	tunDevice := &stackDevice{
+		name:           name,
 		mtu:            options.MTU,
 		events:         make(chan wgTun.Event, 1),
 		outbound:       make(chan *stack.PacketBuffer, 256),
@@ -247,7 +253,7 @@ func (w *stackDevice) MTU() (int, error) {
 }
 
 func (w *stackDevice) Name() (string, error) {
-	return "sing-box", nil
+	return w.name, nil
 }
 
 func (w *stackDevice) Events() <-chan wgTun.Event {

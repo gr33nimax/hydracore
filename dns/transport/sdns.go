@@ -25,11 +25,14 @@ func RegisterSDNS(registry *dns.TransportRegistry) {
 
 type SDNSTransport struct {
 	dns.TransportAdapter
-	client *dnscrypt.Client
-	name   string
-	stamp  string
-
-	mtx sync.Mutex
+	client       *dnscrypt.Client
+	name         string
+	stamp        string
+	dialFn       func(stamp string) (*dnscrypt.ResolverInfo, error)
+	exchangeFn   func(message *mDNS.Msg, info *dnscrypt.ResolverInfo) (*mDNS.Msg, error)
+	nowFn        func() time.Time
+	mtx          sync.Mutex
+	resolverInfo *dnscrypt.ResolverInfo
 }
 
 func NewSDNSTransport(ctx context.Context, logger log.ContextLogger, tag string, options option.SDNSDNSServerOptions) (adapter.DNSTransport, error) {
@@ -37,16 +40,22 @@ func NewSDNSTransport(ctx context.Context, logger log.ContextLogger, tag string,
 	if err != nil {
 		return nil, err
 	}
-	return &SDNSTransport{
-		client: &dnscrypt.Client{
-			Net:     "udp",
-			Timeout: 10 * time.Second,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return transportDialer.DialContext(ctx, N.NetworkName(network), M.ParseSocksaddr(addr))
-			},
+	client := &dnscrypt.Client{
+		Net:     "udp",
+		Timeout: 10 * time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return transportDialer.DialContext(ctx, N.NetworkName(network), M.ParseSocksaddr(addr))
 		},
-		stamp: options.Stamp,
-	}, err
+	}
+	return &SDNSTransport{
+		TransportAdapter: dns.NewTransportAdapterWithRemoteOptions(C.DNSTypeSDNS, tag, options.RemoteDNSServerOptions),
+		client:           client,
+		name:             tag,
+		stamp:            options.Stamp,
+		dialFn:           client.Dial,
+		exchangeFn:       client.Exchange,
+		nowFn:            time.Now,
+	}, nil
 }
 
 func (t *SDNSTransport) Name() string {
@@ -58,14 +67,79 @@ func (t *SDNSTransport) Start(stage adapter.StartStage, scope *adapter.Scope) er
 }
 
 func (t *SDNSTransport) Reset() {
+	t.mtx.Lock()
+	t.resolverInfo = nil
+	t.mtx.Unlock()
+}
+
+func (t *SDNSTransport) now() time.Time {
+	if t.nowFn != nil {
+		return t.nowFn()
+	}
+	return time.Now()
+}
+
+func (t *SDNSTransport) isExpired(info *dnscrypt.ResolverInfo) bool {
+	if info == nil {
+		return true
+	}
+	cert := info.ResolverCert
+	if cert == nil {
+		return false
+	}
+	nowUnix := t.now().Unix()
+	if cert.NotAfter != 0 && nowUnix >= int64(cert.NotAfter) {
+		return true
+	}
+	if cert.NotBefore != 0 && nowUnix < int64(cert.NotBefore) {
+		return true
+	}
+	return false
+}
+
+func (t *SDNSTransport) getResolverInfo(ctx context.Context) (*dnscrypt.ResolverInfo, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	t.mtx.Lock()
+	defer t.mtx.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if t.resolverInfo != nil && !t.isExpired(t.resolverInfo) {
+		return t.resolverInfo, true, nil
+	}
+	info, err := t.dialFn(t.stamp)
+	if err != nil {
+		return nil, false, err
+	}
+	t.resolverInfo = info
+	return info, false, nil
+}
+
+func (t *SDNSTransport) invalidateIfSame(stale *dnscrypt.ResolverInfo) {
+	t.mtx.Lock()
+	if t.resolverInfo == stale {
+		t.resolverInfo = nil
+	}
+	t.mtx.Unlock()
 }
 
 func (t *SDNSTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
-	resolverInfo, err := t.client.Dial(t.stamp)
+	info, fromCache, err := t.getResolverInfo(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return t.client.Exchange(message, resolverInfo)
+	resp, err := t.exchangeFn(message, info)
+	if err == nil || !fromCache || ctx.Err() != nil {
+		return resp, err
+	}
+	t.invalidateIfSame(info)
+	freshInfo, _, dialErr := t.getResolverInfo(ctx)
+	if dialErr != nil {
+		return nil, err
+	}
+	return t.exchangeFn(message, freshInfo)
 }
 
 func (t *SDNSTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {

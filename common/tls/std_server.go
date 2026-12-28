@@ -235,24 +235,28 @@ func (c *STDServerConfig) certificateUpdated(path string) error {
 	c.reloadAccess.Lock()
 	defer c.reloadAccess.Unlock()
 	if path == c.certificatePath || path == c.keyPath {
-		switch path {
-		case c.certificatePath:
-			certificate, err := filemanager.ReadFile(c.ctx, c.certificatePath)
+		certificate := c.certificate
+		key := c.key
+		if c.certificatePath != "" {
+			var err error
+			certificate, err = filemanager.ReadFile(c.ctx, c.certificatePath)
 			if err != nil {
 				return E.Cause(err, "reload certificate from ", c.certificatePath)
 			}
-			c.certificate = certificate
-		case c.keyPath:
-			key, err := filemanager.ReadFile(c.ctx, c.keyPath)
+		}
+		if c.keyPath != "" {
+			var err error
+			key, err = filemanager.ReadFile(c.ctx, c.keyPath)
 			if err != nil {
 				return E.Cause(err, "reload key from ", c.keyPath)
 			}
-			c.key = key
 		}
-		keyPair, err := tls.X509KeyPair(c.certificate, c.key)
+		keyPair, err := tls.X509KeyPair(certificate, key)
 		if err != nil {
 			return E.Cause(err, "reload key pair")
 		}
+		c.certificate = certificate
+		c.key = key
 		c.access.Lock()
 		config := c.config.Clone()
 		config.Certificates = []tls.Certificate{keyPair}

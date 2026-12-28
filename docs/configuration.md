@@ -114,9 +114,7 @@ The VPS core reports what HYDRA-ULTIMATE must check before starting it:
 ```bash
 sing-box hydra contract --json
 # {"contract_version":1,"core_id":"io.hydrabox.hydracore","role":"vps","calls_mode":"vk_parasite"}
-
-sing-box hydra capabilities --json   # legacy capability document for older HYDRA
 ```
 
-Both subcommands require `--json` (`cmd/sing-box/cmd_hydra.go`). See
-[ecosystem.md](ecosystem.md) for how consumers use these.
+The subcommand requires `--json` (`cmd/sing-box/cmd_hydra.go`). See
+[ecosystem.md](ecosystem.md) for how consumers use it.

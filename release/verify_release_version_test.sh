@@ -19,32 +19,39 @@ expect_fail() {
   fi
 }
 
-expect_ok hydracore-sbe-1.14.0-debug-1 refs/heads/debug
-expect_ok hydracore-sbe-1.14.0-rc-1 refs/heads/debug
-expect_ok hydracore-sbe-1.14.0 refs/heads/main
-expect_ok hydracore-sbe-1.14.0
-expect_ok hydracore-sbe-1.14.1-stable-1 refs/heads/main
-expect_ok hydracore-sbe-1.14.1-stable-2 refs/heads/main 1.14.1
-expect_ok hydracore-sbe-1.14.1 refs/heads/main 1.14.1
-expect_ok hydracore-sbe-1.14.1-debug-2 refs/heads/debug 1.14.1
+expect_ok v1.14.10
+expect_ok v1.14.10 refs/heads/main
+expect_ok v1.14.10 refs/heads/main 1.14.10
+expect_ok v1.14.10-1 refs/heads/main
+expect_ok v1.14.10-2 refs/heads/main 1.14.10
+expect_ok v1.14.10-testing.1 refs/heads/testing
+expect_ok v1.14.10-testing.12 refs/heads/testing 1.14.10
+expect_ok v1.14.10-testing.1
 
-expect_fail hydracore-sbe-1.14.0 refs/heads/debug
-expect_fail hydracore-sbe-1.14.0-debug-1 refs/heads/main
-expect_fail hydracore-sbe-1.14.0-rc-1 refs/heads/main
-expect_fail v1.14.0-extended-2.7.1-hydracore.12-debug.11 refs/heads/debug
-expect_fail hydracore-sbe-1.14.0-debug- refs/heads/debug
-expect_fail hydracore-sbe--debug-1 refs/heads/debug
-expect_fail hydracore-sbe-1.14.0-debug-0 refs/heads/debug
-expect_fail hydracore-sbe-1.14.0-preview-1 refs/heads/debug
-expect_fail hydracore-sbe-1.14.0 refs/heads/release
-expect_fail hydracore-sbe-1.14.1-stable-1 refs/heads/debug
-expect_fail hydracore-sbe-1.14.1-stable-0 refs/heads/main
-expect_fail hydracore-sbe-1.14.1-stable-01 refs/heads/main
-expect_fail hydracore-sbe-1.14.1-stable- refs/heads/main
-expect_fail hydracore-sbe-1.14.1-stable-1-debug-1 refs/heads/main
-expect_fail hydracore-sbe-1.14.2 refs/heads/main 1.14.1
-expect_fail hydracore-sbe-1.14.2-stable-1 refs/heads/main 1.14.1
-expect_fail hydracore-sbe-1.14.1-debug-2 refs/heads/debug 1.14.0
-expect_fail hydracore-sbe-1.14.1 refs/heads/main malformed
+expect_fail v1.14.10 refs/heads/testing
+expect_fail v1.14.10-1 refs/heads/testing
+expect_fail v1.14.10-testing.1 refs/heads/main
+expect_fail v1.14.10-testing.1 refs/heads/debug
+expect_fail v1.14.10 refs/heads/debug
+expect_fail v1.14.10 refs/heads/release
+expect_fail v1.14.10-0 refs/heads/main
+expect_fail v1.14.10-01 refs/heads/main
+expect_fail v1.14.10-testing.0 refs/heads/testing
+expect_fail v1.14.10-testing.01 refs/heads/testing
+expect_fail v1.14.10-testing. refs/heads/testing
+expect_fail v1.14.10-testing-1 refs/heads/testing
+expect_fail v1.14.10-rc-1 refs/heads/testing
+expect_fail v1.14.10-debug-1 refs/heads/testing
+expect_fail v1.14.10-stable-1 refs/heads/main
+expect_fail hydracore-sbe-1.14.10 refs/heads/main
+expect_fail hydracore-sbe-1.14.10-stable-1 refs/heads/main
+expect_fail hydracore-sbe-1.14.10-debug-1 refs/heads/testing
+expect_fail hydracore-sbe-1.14.10-debug-1 refs/heads/debug
+expect_fail hydracore-sbe-1.14.10-rc-1 refs/heads/debug
+expect_fail v1.14.0-extended-2.7.1-hydracore.12-debug.11 refs/heads/testing
+expect_fail v1.14.11 refs/heads/main 1.14.10
+expect_fail v1.14.11-1 refs/heads/main 1.14.10
+expect_fail v1.14.10-testing.2 refs/heads/testing 1.14.9
+expect_fail v1.14.10 refs/heads/main malformed
 
 printf 'release version contract: ok\n'

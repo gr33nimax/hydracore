@@ -10,13 +10,10 @@ fi
 version="$1"
 ref="${2:-}"
 baseline="${3:-}"
-# Bare stable tags remain valid for published releases. New revisions carry their
-# own counter rather than pretending to upgrade the pinned SBE baseline.
-stable_pattern='^hydracore-sbe-[0-9]+\.[0-9]+\.[0-9]+(-stable-[1-9][0-9]*)?$'
-debug_pattern='^hydracore-sbe-[0-9]+\.[0-9]+\.[0-9]+-debug-[1-9][0-9]*$'
-rc_pattern='^hydracore-sbe-[0-9]+\.[0-9]+\.[0-9]+-rc-[1-9][0-9]*$'
+main_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$'
+testing_pattern='^v[0-9]+\.[0-9]+\.[0-9]+-testing\.[1-9][0-9]*$'
 
-if ! [[ "$version" =~ $stable_pattern || "$version" =~ $debug_pattern || "$version" =~ $rc_pattern ]]; then
+if ! [[ "$version" =~ $main_pattern || "$version" =~ $testing_pattern ]]; then
   printf 'invalid Hydracore release version: %s\n' "$version" >&2
   exit 1
 fi
@@ -26,10 +23,10 @@ if [[ -n "$baseline" ]]; then
     printf 'invalid SBE baseline version: %s\n' "$baseline" >&2
     exit 1
   fi
-  release_baseline="${version#hydracore-sbe-}"
+  release_baseline="${version#v}"
   release_baseline="${release_baseline%%-*}"
   if [[ "$release_baseline" != "$baseline" ]]; then
-    printf 'release SBE version %s differs from pinned baseline %s\n' "$release_baseline" "$baseline" >&2
+    printf 'release baseline version %s differs from pinned baseline %s\n' "$release_baseline" "$baseline" >&2
     exit 1
   fi
 fi
@@ -37,15 +34,15 @@ fi
 case "$ref" in
 '')
   ;;
-refs/heads/debug)
-  if ! [[ "$version" =~ $debug_pattern || "$version" =~ $rc_pattern ]]; then
-    printf 'debug publication requires a debug or RC version: %s\n' "$version" >&2
+refs/heads/testing)
+  if ! [[ "$version" =~ $testing_pattern ]]; then
+    printf 'testing publication requires a testing version: %s\n' "$version" >&2
     exit 1
   fi
   ;;
 refs/heads/main)
-  if ! [[ "$version" =~ $stable_pattern ]]; then
-    printf 'main publication requires a stable version: %s\n' "$version" >&2
+  if ! [[ "$version" =~ $main_pattern ]]; then
+    printf 'main publication requires a release version: %s\n' "$version" >&2
     exit 1
   fi
   ;;

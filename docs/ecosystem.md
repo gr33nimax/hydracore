@@ -27,10 +27,7 @@ sing-box hydra contract --json
 # {"contract_version":1,"core_id":"io.hydrabox.hydracore","role":"vps","calls_mode":"vk_parasite"}
 ```
 
-A HYDRA older than the product contract instead reads the legacy capability document
-(`sing-box hydra capabilities --json`), which the core still answers so an update can reach
-a machine whose orchestrator has not been updated yet. Both are defined in
-`common/hydracore/` (`contract.go`, `legacy_capabilities.go`) and surfaced by
+The contract is defined in `common/hydracore/contract.go` and surfaced by
 `cmd/sing-box/cmd_hydra.go`.
 
 The core's identity is fixed: `io.hydrabox.hydracore`, contract version 1, role `vps`,
@@ -59,15 +56,16 @@ HydraCore publishes from two branches (`.github/workflows/hydracore.yml`):
 
 | Branch | Tag form | GitHub release |
 | --- | --- | --- |
-| `debug` | `hydracore-sbe-<sbe>-debug-<n>` or `-rc-<n>` | prerelease |
-| `main` | `hydracore-sbe-<sbe>-stable-<n>` (legacy: `hydracore-sbe-<sbe>`) | latest, non-prerelease |
+| `testing` | `v<X.Y.Z>-testing.<N>` | prerelease |
+| `main` | `v<X.Y.Z>` or `v<X.Y.Z>-<N>` | latest, non-prerelease |
 
 Publishing is manual (`workflow_dispatch` with `publish=true`); the tag contract and the
 Ed25519-signed bundle manifest gate it. Client and VPS artifacts must come from one
 release.
 
-The SBE version identifies the pinned upstream baseline. Stable fork revisions increment
-their own counter; they do not increase the upstream version merely to publish a fix.
+`<X.Y.Z>` identifies the pinned upstream baseline. Fork-only revisions on `main`
+increment `-<N>`; they do not change the upstream baseline version merely to publish a
+fix.
 
 ## Where the truth lives
 

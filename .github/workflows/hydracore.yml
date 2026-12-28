@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - debug
+      - testing
     paths:
       - '.github/workflows/hydracore.yml'
       - 'README.md'
@@ -34,11 +34,11 @@ on:
   pull_request:
     branches:
       - main
-      - debug
+      - testing
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a verified main build or the HydraBox 1.0 debug prerelease
+        description: Publish a verified main release or testing prerelease
         required: true
         default: false
         type: boolean
@@ -265,7 +265,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       inputs.publish == true &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/debug')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testing')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [test, android, linux]
@@ -313,16 +313,6 @@ jobs:
              .core_id == "io.hydrabox.hydracore" and
              .role == "vps" and
              .calls_mode == "vk_parasite"' >/dev/null
-          # A HYDRA older than the product contract validates a core through the capability
-          # document and refuses to install one that does not answer it. Machines in the field
-          # still run that HYDRA, and this core is what their successor requires, so the release
-          # proves it can be installed by both readers.
-          verify-linux/sing-box hydra capabilities --json | jq --exit-status \
-            '.api_version == 2 and
-             .identity.core_id == "io.hydrabox.hydracore" and
-             .identity.role == "vps" and
-             .features.call_vk_parasite == true and
-             (.protocols.call_modes | index("vk_parasite") != null)' >/dev/null
       - name: Build and sign HydraCore bundle manifest
         shell: bash
         env:
@@ -392,7 +382,7 @@ jobs:
             dist/hydracore-vps-linux-arm64.tar.gz
           )
 
-          if [[ "$GITHUB_REF" == "refs/heads/debug" ]]; then
+          if [[ "$GITHUB_REF" == "refs/heads/testing" ]]; then
             gh release create "$version" "${assets[@]}" \
               --prerelease \
               --target "$GITHUB_SHA" \
@@ -416,7 +406,7 @@ jobs:
               --latest
           fi
       # The client is built on the core this run just published. The direction is one way and the
-      # channel is never chosen by the client: a debug publication drives canary, a main
+      # channel is never chosen by the client: a testing publication drives canary, a main
       # publication drives stable, and the dispatch only leaves after the release above succeeded,
       # so a red run cannot pull a client build behind it.
       - name: Notify HydraBox to build its channel
@@ -448,16 +438,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The debug channel is a rolling window, not an archive: keep the ten
-          # most recent current-contract debug prereleases and drop the rest
-          # together with their tags. Release candidates and the retired legacy
-          # naming are never pruned, so a promotion artifact or a rollback target
-          # cannot be evicted by later debug publications. The tag contract
-          # refuses new legacy names, so that exempt set never grows.
+          # The testing channel is a rolling window, not an archive: keep the ten
+          # most recent current-contract testing prereleases and drop the rest
+          # together with their tags. Retired legacy names are never pruned.
           keep=10
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
             --json tagName,createdAt,isPrerelease \
-            --jq 'sort_by(.createdAt) | reverse | map(select(.isPrerelease and (.tagName | test("^hydracore-sbe-[0-9]+\\.[0-9]+\\.[0-9]+-debug-[1-9][0-9]*$")))) | .[].tagName' \
+            --jq 'sort_by(.createdAt) | reverse | map(select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-testing\\.[1-9][0-9]*$")))) | .[].tagName' \
             > prereleases.txt
           tail -n +$((keep + 1)) prereleases.txt | while read -r tag; do
             [ -n "$tag" ] || continue

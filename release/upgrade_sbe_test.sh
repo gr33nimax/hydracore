@@ -16,7 +16,7 @@ fail() {
 }
 
 fixture="${test_root}/fixture"
-git init -q -b debug "${fixture}"
+git init -q -b testing "${fixture}"
 cd "${fixture}"
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -39,7 +39,7 @@ git commit -qam upstream
 git tag v1.14.3-extended-2.7.3
 upstream_commit="$(git rev-parse HEAD)"
 git clone -q --bare . "${test_root}/upstream.git"
-git switch -q debug
+git switch -q testing
 printf 'preserved fork transport\n' > transport/call/owned.txt
 cat > release/UPSTREAM_BASELINE <<EOF
 UPSTREAM_REPOSITORY=${test_root}/upstream.git
@@ -53,7 +53,7 @@ LIBBOX_BUILD_TAGS=with_call
 ANDROID_NDK_VERSION=r28
 JAVA_VERSION=17
 EOF
-printf 'hydracore-sbe-1.14.1-debug-1' > release/HYDRACORE_VERSION
+printf 'v1.14.1-testing.1' > release/HYDRACORE_VERSION
 printf 'hydraCoreUpstreamTag = "v1.14.1-extended-2.7.2"\nhydraCoreUpstreamCommit = "%s"\n' "${baseline}" > experimental/libbox/hydracore_build_info.go
 git add .
 git commit -qm fork
@@ -79,7 +79,7 @@ git merge-base --is-ancestor "${fork_head}" HEAD || fail 'fork history was lost'
 git merge-base --is-ancestor "${upstream_commit}" HEAD || fail 'upstream is absent from merge history'
 [[ "$(cat transport/call/owned.txt)" == 'preserved fork transport' ]] || fail 'fork-owned transport changed'
 [[ "$(cat shared.txt)" == upstream ]] || fail 'shared upstream change was lost'
-[[ "$(cat release/HYDRACORE_VERSION)" == hydracore-sbe-1.14.3-debug-1 ]] || fail 'incorrect upgraded version'
+[[ "$(cat release/HYDRACORE_VERSION)" == v1.14.3-testing.1 ]] || fail 'incorrect upgraded version'
 [[ -z "$(git status --porcelain)" ]] || fail 'successful upgrade left uncommitted changes'
 grep -Fq "${upstream_commit}" experimental/libbox/hydracore_build_info.go || fail 'client provenance was not updated'
 bash release/verify_upstream_baseline.sh > /dev/null

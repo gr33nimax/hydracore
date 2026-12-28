@@ -43,38 +43,36 @@ an upgrade must move both together.
 
 | Source | Tag | Release kind |
 | --- | --- | --- |
-| `debug` ordinary prerelease | `hydracore-sbe-<sbe>-debug-<n>` | prerelease |
-| `debug` frozen candidate | `hydracore-sbe-<sbe>-rc-<n>` | prerelease |
-| `main` stable revision | `hydracore-sbe-<sbe>-stable-<n>` | latest, non-prerelease |
-| `main` legacy stable | `hydracore-sbe-<sbe>` | latest, non-prerelease |
+| `testing` prerelease | `v<X.Y.Z>-testing.<N>` | prerelease |
+| `main` release | `v<X.Y.Z>` | latest, non-prerelease |
+| `main` release revision | `v<X.Y.Z>-<N>` | latest, non-prerelease |
 
-`<sbe>` is the selected sing-box-extended version; `<n>` is a monotonic counter that
-restarts at 1 for each channel on each new SBE baseline. A fork-only fix increments the
-stable revision without changing `<sbe>`. Existing bare stable tags are retained; the
-first subsequent stable revision is `-stable-1`. The baseline verification step also
-rejects a release whose `<sbe>` differs from `UPSTREAM_BASELINE`. Debug pruning keeps a rolling window of the ten
-most recent current-contract debug prereleases and never deletes stable releases or
-release candidates.
+`<X.Y.Z>` is the pinned sing-box-extended baseline version; `<N>` is a monotonic counter
+that restarts at 1 for each channel on each new baseline. A fork-only release on `main`
+increments `-<N>` without changing `<X.Y.Z>`. The baseline verification step also rejects
+a release whose `<X.Y.Z>` differs from `UPSTREAM_BASELINE`. Testing pruning keeps a
+rolling window of the ten most recent current-contract testing prereleases and never
+deletes releases on `main`.
 
 ## Publishing (manual gate)
 
-A release is cut through `workflow_dispatch` with `publish=true` on `main` or `debug`
+A release is cut through `workflow_dispatch` with `publish=true` on `main` or `testing`
 (`.github/workflows/hydracore.yml`). The job:
 
 1. re-verifies the version against the source ref;
 2. downloads the CI-built libbox AAR and Linux runtimes;
-3. checks identity/role/capability and runs the config smoke test;
+3. checks identity/role/contract and runs the config smoke test;
 4. builds and Ed25519-signs the bundle manifest (`HYDRACORE_ED25519_PRIVATE_KEY`,
    `HYDRACORE_BUNDLE_KEY_ID`);
-5. publishes the exact expected asset inventory — a `debug` cut as prerelease, a `main` cut
-   as latest.
+5. publishes the exact expected asset inventory — a `testing` cut as prerelease, a `main`
+   cut as latest.
 
 A red build never publishes and never advances the baseline.
 
 ## Automated SBE upgrades
 
 New upstream releases are detected on a schedule and prepared as a reviewable merge request
-into `debug` (`.github/workflows/sbe-watch.yml`, `release/sbe_watch.sh`,
+into `testing` (`.github/workflows/sbe-watch.yml`, `release/sbe_watch.sh`,
 `release/upgrade_sbe.sh`); publishing itself stays manual.
 
 The upgrade merge never rewrites fork-owned layers: `release/upgrade_sbe.sh` restores every

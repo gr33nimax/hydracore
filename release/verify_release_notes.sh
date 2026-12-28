@@ -25,7 +25,7 @@ fi
 
 # A heading that names a version is a section for another release: the old ladder of
 # `## v1.14.0-extended-2.7.1-hydracore.12-debug.N` headings, or a readable-contract tag.
-if version_headings="$(grep -nE '^#+[[:space:]].*(hydracore[-.][0-9]|hydracore-sbe-|debug\.[0-9]+)' "${notes}")"; then
+if version_headings="$(grep -nE '^#+[[:space:]].*(hydracore[-.][0-9]|hydracore-sbe-|debug\.[0-9]+|testing\.[0-9]+)' "${notes}")"; then
   printf 'release notes carry a versioned section heading:\n%s\n' "${version_headings}" >&2
   printf 'Keep one document for the current release; put per-build history in CHANGELOG.md.\n' >&2
   exit 1

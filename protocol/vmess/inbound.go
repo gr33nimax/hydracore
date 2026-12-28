@@ -34,14 +34,18 @@ func RegisterInbound(registry *inbound.Registry) {
 
 var _ adapter.TCPInjectableInbound = (*Inbound)(nil)
 
+type vmessUser struct {
+	index int
+	name  string
+}
+
 type Inbound struct {
 	inbound.Adapter
 	ctx       context.Context
 	router    adapter.ConnectionRouterEx
 	logger    logger.ContextLogger
 	listener  *listener.Listener
-	service   *vmess.Service[int]
-	users     []option.VMessUser
+	service   *vmess.Service[vmessUser]
 	tlsConfig tls.ServerConfig
 	transport adapter.V2RayServerTransport
 }
@@ -52,7 +56,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		ctx:     ctx,
 		router:  uot.NewRouter(router, logger),
 		logger:  logger,
-		users:   options.Users,
 	}
 	var err error
 	inbound.router, err = mux.NewRouterWithOptions(inbound.router, logger, common.PtrValueOrDefault(options.Multiplex))
@@ -66,10 +69,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.Transport != nil && options.Transport.Type != "" {
 		serviceOptions = append(serviceOptions, vmess.ServiceWithDisableHeaderProtection())
 	}
-	service := vmess.NewService[int](adapter.NewUpstreamContextHandler(inbound.newConnectionEx, inbound.newPacketConnectionEx), serviceOptions...)
+	service := vmess.NewService[vmessUser](adapter.NewUpstreamContextHandler(inbound.newConnectionEx, inbound.newPacketConnectionEx), serviceOptions...)
 	inbound.service = service
-	err = service.UpdateUsers(common.MapIndexed(options.Users, func(index int, it option.VMessUser) int {
-		return index
+	err = service.UpdateUsers(common.MapIndexed(options.Users, func(index int, it option.VMessUser) vmessUser {
+		return vmessUser{index: index, name: it.Name}
 	}), common.Map(options.Users, func(it option.VMessUser) string {
 		return it.UUID
 	}), common.Map(options.Users, func(it option.VMessUser) int {
@@ -155,8 +158,8 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (h *Inbound) UpdateUsers(users []option.VMessUser) {
-	h.service.UpdateUsers(common.MapIndexed(users, func(index int, _ option.VMessUser) int {
-		return index
+	h.service.UpdateUsers(common.MapIndexed(users, func(index int, it option.VMessUser) vmessUser {
+		return vmessUser{index: index, name: it.Name}
 	}), common.Map(users, func(it option.VMessUser) string {
 		return it.UUID
 	}), common.Map(users, func(it option.VMessUser) int {
@@ -184,14 +187,14 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
 func (h *Inbound) newConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
-	userIndex, loaded := auth.UserFromContext[int](ctx)
+	userIdentity, loaded := auth.UserFromContext[vmessUser](ctx)
 	if !loaded {
 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
 		return
 	}
-	user := h.users[userIndex].Name
+	user := userIdentity.name
 	if user == "" {
-		user = F.ToString(userIndex)
+		user = F.ToString(userIdentity.index)
 	} else {
 		metadata.User = user
 	}
@@ -202,14 +205,14 @@ func (h *Inbound) newConnectionEx(ctx context.Context, conn net.Conn, metadata a
 func (h *Inbound) newPacketConnectionEx(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
-	userIndex, loaded := auth.UserFromContext[int](ctx)
+	userIdentity, loaded := auth.UserFromContext[vmessUser](ctx)
 	if !loaded {
 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
 		return
 	}
-	user := h.users[userIndex].Name
+	user := userIdentity.name
 	if user == "" {
-		user = F.ToString(userIndex)
+		user = F.ToString(userIdentity.index)
 	} else {
 		metadata.User = user
 	}

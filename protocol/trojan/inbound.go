@@ -29,13 +29,17 @@ func RegisterInbound(registry *inbound.Registry) {
 
 var _ adapter.TCPInjectableInbound = (*Inbound)(nil)
 
+type trojanUser struct {
+	index int
+	name  string
+}
+
 type Inbound struct {
 	inbound.Adapter
 	router                   adapter.ConnectionRouterEx
 	logger                   log.ContextLogger
 	listener                 *listener.Listener
-	service                  *trojan.Service[int]
-	users                    []option.TrojanUser
+	service                  *trojan.Service[trojanUser]
 	tlsConfig                tls.ServerConfig
 	fallbackAddr             M.Socksaddr
 	fallbackAddrTLSNextProto map[string]M.Socksaddr
@@ -48,7 +52,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		Adapter: inbound.NewAdapter(C.TypeTrojan, tag),
 		router:  router,
 		logger:  logger,
-		users:   options.Users,
 	}
 	if options.TLS != nil {
 		tlsConfig, err := tls.NewServerWithOptions(tls.ServerOptions{
@@ -90,9 +93,9 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		}
 		fallbackHandler = adapter.NewUpstreamContextHandler(inbound.fallbackConnection, nil)
 	}
-	service := trojan.NewService[int](adapter.NewUpstreamContextHandler(inbound.newConnection, inbound.newPacketConnection), fallbackHandler, logger)
-	err := service.UpdateUsers(common.MapIndexed(options.Users, func(index int, it option.TrojanUser) int {
-		return index
+	service := trojan.NewService[trojanUser](adapter.NewUpstreamContextHandler(inbound.newConnection, inbound.newPacketConnection), fallbackHandler, logger)
+	err := service.UpdateUsers(common.MapIndexed(options.Users, func(index int, it option.TrojanUser) trojanUser {
+		return trojanUser{index: index, name: it.Name}
 	}), common.Map(options.Users, func(it option.TrojanUser) string {
 		return it.Password
 	}))
@@ -170,8 +173,8 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (h *Inbound) UpdateUsers(users []option.TrojanUser) {
-	h.service.UpdateUsers(common.MapIndexed(users, func(index int, _ option.TrojanUser) int {
-		return index
+	h.service.UpdateUsers(common.MapIndexed(users, func(index int, it option.TrojanUser) trojanUser {
+		return trojanUser{index: index, name: it.Name}
 	}), common.Map(users, func(it option.TrojanUser) string {
 		return it.Password
 	}))
@@ -197,14 +200,14 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
 func (h *Inbound) newConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
-	userIndex, loaded := auth.UserFromContext[int](ctx)
+	userIdentity, loaded := auth.UserFromContext[trojanUser](ctx)
 	if !loaded {
 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
 		return
 	}
-	user := h.users[userIndex].Name
+	user := userIdentity.name
 	if user == "" {
-		user = F.ToString(userIndex)
+		user = F.ToString(userIdentity.index)
 	} else {
 		metadata.User = user
 	}
@@ -215,14 +218,14 @@ func (h *Inbound) newConnection(ctx context.Context, conn net.Conn, metadata ada
 func (h *Inbound) newPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
-	userIndex, loaded := auth.UserFromContext[int](ctx)
+	userIdentity, loaded := auth.UserFromContext[trojanUser](ctx)
 	if !loaded {
 		N.CloseOnHandshakeFailure(conn, onClose, os.ErrInvalid)
 		return
 	}
-	user := h.users[userIndex].Name
+	user := userIdentity.name
 	if user == "" {
-		user = F.ToString(userIndex)
+		user = F.ToString(userIdentity.index)
 	} else {
 		metadata.User = user
 	}

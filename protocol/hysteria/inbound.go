@@ -23,14 +23,18 @@ func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.HysteriaInboundOptions](registry, C.TypeHysteria, NewInbound)
 }
 
+type hysteriaUser struct {
+	index int
+	name  string
+}
+
 type Inbound struct {
 	inbound.Adapter
-	router       adapter.Router
-	logger       log.ContextLogger
-	listener     *listener.Listener
-	tlsConfig    tls.ServerConfig
-	service      *hysteria.Service[int]
-	userNameList []string
+	router    adapter.Router
+	logger    log.ContextLogger
+	listener  *listener.Listener
+	tlsConfig tls.ServerConfig
+	service   *hysteria.Service[hysteriaUser]
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.HysteriaInboundOptions) (adapter.Inbound, error) {
@@ -69,7 +73,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	} else {
 		udpTimeout = C.UDPTimeout
 	}
-	service, err := hysteria.NewService[int](hysteria.ServiceOptions{
+	service, err := hysteria.NewService[hysteriaUser](hysteria.ServiceOptions{
 		Context:       ctx,
 		Logger:        logger,
 		SendBPS:       sendBps,
@@ -83,12 +87,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if err != nil {
 		return nil, err
 	}
-	userList := make([]int, 0, len(options.Users))
-	userNameList := make([]string, 0, len(options.Users))
+	userList := make([]hysteriaUser, 0, len(options.Users))
 	userPasswordList := make([]string, 0, len(options.Users))
 	for index, user := range options.Users {
-		userList = append(userList, index)
-		userNameList = append(userNameList, user.Name)
+		userList = append(userList, hysteriaUser{index: index, name: user.Name})
 		var password string
 		if user.AuthString != "" {
 			password = user.AuthString
@@ -99,7 +101,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	}
 	service.UpdateUsers(userList, userPasswordList)
 	inbound.service = service
-	inbound.userNameList = userNameList
 	return inbound, nil
 }
 
@@ -115,10 +116,10 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
 	metadata.Source = source
 	metadata.Destination = destination
 	h.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
-	userID, _ := auth.UserFromContext[int](ctx)
-	if userName := h.userNameList[userID]; userName != "" {
-		metadata.User = userName
-		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+	user, _ := auth.UserFromContext[hysteriaUser](ctx)
+	if user.name != "" {
+		metadata.User = user.name
+		h.logger.InfoContext(ctx, "[", user.name, "] inbound connection to ", metadata.Destination)
 	} else {
 		h.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
 	}
@@ -137,10 +138,10 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 	metadata.Source = source
 	metadata.Destination = destination
 	h.logger.InfoContext(ctx, "inbound packet connection from ", metadata.Source)
-	userID, _ := auth.UserFromContext[int](ctx)
-	if userName := h.userNameList[userID]; userName != "" {
-		metadata.User = userName
-		h.logger.InfoContext(ctx, "[", userName, "] inbound packet connection to ", metadata.Destination)
+	user, _ := auth.UserFromContext[hysteriaUser](ctx)
+	if user.name != "" {
+		metadata.User = user.name
+		h.logger.InfoContext(ctx, "[", user.name, "] inbound packet connection to ", metadata.Destination)
 	} else {
 		h.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
 	}
@@ -172,9 +173,12 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (h *Inbound) UpdateUsers(users []option.HysteriaUser) {
-	h.service.UpdateUsers(common.MapIndexed(users, func(index int, _ option.HysteriaUser) int {
-		return index
+	h.service.UpdateUsers(common.MapIndexed(users, func(index int, it option.HysteriaUser) hysteriaUser {
+		return hysteriaUser{index: index, name: it.Name}
 	}), common.Map(users, func(it option.HysteriaUser) string {
-		return it.AuthString
+		if it.AuthString != "" {
+			return it.AuthString
+		}
+		return string(it.Auth)
 	}))
 }

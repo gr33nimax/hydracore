@@ -150,6 +150,21 @@ func (h *Inbound) Close() error {
 	return h.bridge.Close()
 }
 
+func (h *Inbound) UpdateUsers(users []option.CallUser) error {
+	if h.server == nil {
+		return E.New("call inbound is not in vk_parasite server mode")
+	}
+	converted := make([]vkparasite.ServerUser, 0, len(users))
+	for _, user := range users {
+		converted = append(converted, vkparasite.ServerUser{
+			Name:        user.Name,
+			Password:    user.Password,
+			MaxSessions: user.MaxSessions,
+		})
+	}
+	return h.server.UpdateUsers(converted)
+}
+
 func (h *Inbound) run() {
 	dnsRouter := service.FromContext[adapter.DNSRouter](h.ctx)
 	bridge, err := call.Connect(h.ctx, call.Config{

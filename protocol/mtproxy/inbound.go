@@ -105,17 +105,24 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
-func (h *Inbound) UpdateUsers(users []option.MTProxyUser) {
+func (h *Inbound) UpdateUsersE(users []option.MTProxyUser) error {
 	secrets := make(map[string]mtglib.Secret, len(users))
 	for _, user := range users {
 		secret := mtglib.Secret{}
 		err := secret.Set(user.Secret)
 		if err != nil {
-			return
+			return E.Cause(err, "invalid secret for user ", user.Name)
 		}
 		secrets[user.Name] = secret
 	}
 	h.proxy.UpdateUsers(secrets)
+	return nil
+}
+
+func (h *Inbound) UpdateUsers(users []option.MTProxyUser) {
+	if err := h.UpdateUsersE(users); err != nil {
+		h.logger.Error(E.Cause(err, "update users"))
+	}
 }
 
 func (h *Inbound) newConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {

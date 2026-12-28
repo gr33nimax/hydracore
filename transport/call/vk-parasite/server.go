@@ -83,6 +83,7 @@ type Server struct {
 	cancel     context.CancelFunc
 	logger     logger.ContextLogger
 	options    ServerOptions
+	usersMu    sync.RWMutex
 	users      map[string]serverUser
 	key        [wrapKeyLength]byte
 	serverCert tls.Certificate
@@ -361,8 +362,62 @@ func (s *Server) refuseAuth(request authRequest, decodeErr error) (byte, bool) {
 	}
 }
 
-func (s *Server) authorize(name, password string) bool {
+func (s *Server) lookupUser(name string) (serverUser, bool) {
+	s.usersMu.RLock()
 	record, exists := s.users[name]
+	s.usersMu.RUnlock()
+	return record, exists
+}
+
+func (s *Server) UpdateUsers(users []ServerUser) error {
+	if len(users) > HardMaxUsers {
+		return errors.New("call vk_parasite: users must contain at most 4096 entries")
+	}
+	nextUsers := make(map[string]serverUser, len(users))
+	for _, user := range users {
+		if err := validateAuthStrings(user.Name, user.Password); err != nil {
+			return err
+		}
+		if _, exists := nextUsers[user.Name]; exists {
+			return errors.New("call vk_parasite: duplicate user name")
+		}
+		maxSessions := user.MaxSessions
+		if maxSessions == 0 {
+			maxSessions = 1
+		}
+		if maxSessions < 1 || maxSessions > s.options.MaxSessions {
+			return errors.New("call vk_parasite: user max_sessions outside global bounds")
+		}
+		nextUsers[user.Name] = serverUser{
+			passwordHash: sha256.Sum256([]byte(user.Password)),
+			maxSessions:  maxSessions,
+		}
+	}
+	s.usersMu.Lock()
+	s.users = nextUsers
+	s.usersMu.Unlock()
+
+	s.sessionsMu.Lock()
+	var evicted []*serverSession
+	for id, session := range s.sessions {
+		if _, keep := nextUsers[session.user]; keep {
+			continue
+		}
+		delete(s.sessions, id)
+		if s.userSessions[session.user] <= 1 {
+			delete(s.userSessions, session.user)
+		} else {
+			s.userSessions[session.user]--
+		}
+		evicted = append(evicted, session)
+	}
+	s.sessionsMu.Unlock()
+	closeServerSessions(evicted)
+	return nil
+}
+
+func (s *Server) authorize(name, password string) bool {
+	record, exists := s.lookupUser(name)
 	expected := record.passwordHash
 	actual := sha256.Sum256([]byte(password))
 	matched := subtle.ConstantTimeCompare(actual[:], expected[:]) == 1
@@ -397,7 +452,11 @@ func (s *Server) getOrCreateSession(request authRequest) (*serverSession, bool, 
 			return nil, false, s.ctx.Err()
 		}
 	}
-	record := s.users[request.User]
+	record, exists := s.lookupUser(request.User)
+	if !exists {
+		s.sessionsMu.Unlock()
+		return nil, false, errors.New("call vk_parasite: user removed")
+	}
 	var evicted []*serverSession
 	if len(s.sessions) >= s.options.MaxSessions || s.userSessions[request.User] >= record.maxSessions {
 		evicted = s.evictSupersededUserSessionsLocked(request.User, record.maxSessions)

@@ -28,14 +28,18 @@ func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.TUICInboundOptions](registry, C.TypeTUIC, NewInbound)
 }
 
+type tuicUser struct {
+	index int
+	name  string
+}
+
 type Inbound struct {
 	inbound.Adapter
-	router       adapter.ConnectionRouterEx
-	logger       log.ContextLogger
-	listener     *listener.Listener
-	tlsConfig    tls.ServerConfig
-	server       *tuic.Service[int]
-	userNameList []string
+	router    adapter.ConnectionRouterEx
+	logger    log.ContextLogger
+	listener  *listener.Listener
+	tlsConfig tls.ServerConfig
+	server    *tuic.Service[tuicUser]
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TUICInboundOptions) (adapter.Inbound, error) {
@@ -63,7 +67,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	} else {
 		udpTimeout = C.UDPTimeout
 	}
-	service, err := tuic.NewService[int](tuic.ServiceOptions{
+	service, err := tuic.NewService[tuicUser](tuic.ServiceOptions{
 		Context:   ctx,
 		Logger:    logger,
 		TLSConfig: tlsConfig,
@@ -86,8 +90,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if err != nil {
 		return nil, err
 	}
-	var userList []int
-	var userNameList []string
+	var userList []tuicUser
 	var userUUIDList [][16]byte
 	var userPasswordList []string
 	for index, user := range options.Users {
@@ -98,14 +101,12 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		if err != nil {
 			return nil, E.Cause(err, "invalid uuid for user ", index)
 		}
-		userList = append(userList, index)
-		userNameList = append(userNameList, user.Name)
+		userList = append(userList, tuicUser{index: index, name: user.Name})
 		userUUIDList = append(userUUIDList, userUUID)
 		userPasswordList = append(userPasswordList, user.Password)
 	}
 	service.UpdateUsers(userList, userUUIDList, userPasswordList)
 	inbound.server = service
-	inbound.userNameList = userNameList
 	return inbound, nil
 }
 
@@ -121,10 +122,10 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
 	metadata.Source = source
 	metadata.Destination = destination
 	h.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
-	userID, _ := auth.UserFromContext[int](ctx)
-	if userName := h.userNameList[userID]; userName != "" {
-		metadata.User = userName
-		h.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", metadata.Destination)
+	user, _ := auth.UserFromContext[tuicUser](ctx)
+	if user.name != "" {
+		metadata.User = user.name
+		h.logger.InfoContext(ctx, "[", user.name, "] inbound connection to ", metadata.Destination)
 	} else {
 		h.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
 	}
@@ -143,10 +144,10 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 	metadata.Source = source
 	metadata.Destination = destination
 	h.logger.InfoContext(ctx, "inbound packet connection from ", metadata.Source)
-	userID, _ := auth.UserFromContext[int](ctx)
-	if userName := h.userNameList[userID]; userName != "" {
-		metadata.User = userName
-		h.logger.InfoContext(ctx, "[", userName, "] inbound packet connection to ", metadata.Destination)
+	user, _ := auth.UserFromContext[tuicUser](ctx)
+	if user.name != "" {
+		metadata.User = user.name
+		h.logger.InfoContext(ctx, "[", user.name, "] inbound packet connection to ", metadata.Destination)
 	} else {
 		h.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
 	}
@@ -177,12 +178,28 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
+func (h *Inbound) UpdateUsersE(users []option.TUICUser) error {
+	userList := make([]tuicUser, 0, len(users))
+	userUUIDList := make([][16]byte, 0, len(users))
+	userPasswordList := make([]string, 0, len(users))
+	for index, user := range users {
+		if user.UUID == "" {
+			return E.New("missing uuid for user ", index)
+		}
+		userUUID, err := uuid.FromString(user.UUID)
+		if err != nil {
+			return E.Cause(err, "invalid uuid for user ", index)
+		}
+		userList = append(userList, tuicUser{index: index, name: user.Name})
+		userUUIDList = append(userUUIDList, userUUID)
+		userPasswordList = append(userPasswordList, user.Password)
+	}
+	h.server.UpdateUsers(userList, userUUIDList, userPasswordList)
+	return nil
+}
+
 func (h *Inbound) UpdateUsers(users []option.TUICUser) {
-	h.server.UpdateUsers(common.MapIndexed(users, func(index int, _ option.TUICUser) int {
-		return index
-	}), common.Map(users, func(it option.TUICUser) [16]byte {
-		return [16]byte(uuid.Must(uuid.FromString(it.UUID)).Bytes())
-	}), common.Map(users, func(it option.TUICUser) string {
-		return it.Password
-	}))
+	if err := h.UpdateUsersE(users); err != nil {
+		h.logger.Error(E.Cause(err, "update users"))
+	}
 }

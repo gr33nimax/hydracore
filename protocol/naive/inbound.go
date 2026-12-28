@@ -6,6 +6,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"os"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/inbound"
@@ -26,6 +30,7 @@ import (
 	N "github.com/sagernet/sing/common/network"
 	aTLS "github.com/sagernet/sing/common/tls"
 	sHttp "github.com/sagernet/sing/protocol/http"
+	"github.com/sagernet/sing/service/filemanager"
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c" //nolint:staticcheck
@@ -42,23 +47,32 @@ func RegisterInbound(registry *inbound.Registry) {
 
 type Inbound struct {
 	inbound.Adapter
-	ctx              context.Context
-	router           adapter.ConnectionRouterEx
-	logger           logger.ContextLogger
-	options          option.NaiveInboundOptions
-	listener         *listener.Listener
-	network          []string
-	networkIsDefault bool
-	authenticator    *auth.Authenticator
-	tlsConfig        tls.ServerConfig
-	httpServer       *http.Server
+	ctx               context.Context
+	router            adapter.ConnectionRouterEx
+	logger            logger.ContextLogger
+	options           option.NaiveInboundOptions
+	listener          *listener.Listener
+	network           []string
+	networkIsDefault  bool
+	authenticator     *auth.Authenticator
+	tlsConfig         tls.ServerConfig
+	httpServer        *http.Server
+	masqueradeHandler http.Handler
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.NaiveInboundOptions) (adapter.Inbound, error) {
+	var connRouter adapter.ConnectionRouterEx = router
+	if options.UDPOverTCP == nil || *options.UDPOverTCP {
+		connRouter = uot.NewRouter(router, logger)
+	}
+	authenticator := auth.NewAuthenticator(options.Users)
+	if authenticator == nil {
+		authenticator = &auth.Authenticator{}
+	}
 	inbound := &Inbound{
 		Adapter: inbound.NewAdapter(C.TypeNaive, tag),
 		ctx:     ctx,
-		router:  uot.NewRouter(router, logger),
+		router:  connRouter,
 		logger:  logger,
 		options: options,
 		listener: listener.New(listener.Options{
@@ -68,24 +82,76 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		}),
 		networkIsDefault: options.Network == "",
 		network:          options.Network.Build(),
-		authenticator:    auth.NewAuthenticator(options.Users),
+		authenticator:    authenticator,
 	}
 	if common.Contains(inbound.network, N.NetworkUDP) {
 		if options.TLS == nil || !options.TLS.Enabled {
 			return nil, E.New("TLS is required for QUIC server")
 		}
 	}
-	if len(options.Users) == 0 {
-		return nil, E.New("missing users")
-	}
-	if options.TLS != nil {
+	if options.TLS != nil && options.TLS.Enabled {
 		tlsConfig, err := tls.NewServer(ctx, logger, common.PtrValueOrDefault(options.TLS))
 		if err != nil {
 			return nil, err
 		}
 		inbound.tlsConfig = tlsConfig
 	}
+	if common.Contains(inbound.network, N.NetworkTCP) && inbound.tlsConfig == nil {
+		listenAddr := options.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1}))
+		if !listenAddr.IsLoopback() {
+			logger.Warn("naive TCP running in plaintext h2c mode on non-loopback address ", listenAddr, "; ensure TLS is terminated upstream")
+		}
+	}
+	if options.Masquerade != nil && options.Masquerade.Type != "" {
+		handler, err := buildMasqueradeHandler(ctx, options.Masquerade)
+		if err != nil {
+			return nil, err
+		}
+		inbound.masqueradeHandler = handler
+	}
 	return inbound, nil
+}
+
+func buildMasqueradeHandler(ctx context.Context, masquerade *option.Hysteria2Masquerade) (http.Handler, error) {
+	switch masquerade.Type {
+	case C.Hysterai2MasqueradeTypeFile:
+		masqueradeDirectory := filemanager.BasePath(ctx, os.ExpandEnv(masquerade.FileOptions.Directory))
+		_, err := filemanager.ReadDir(ctx, masqueradeDirectory)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, E.Cause(err, "read masquerade directory")
+		}
+		return http.FileServer(http.Dir(masqueradeDirectory)), nil
+	case C.Hysterai2MasqueradeTypeProxy:
+		masqueradeURL, err := url.Parse(masquerade.ProxyOptions.URL)
+		if err != nil {
+			return nil, E.Cause(err, "parse masquerade URL")
+		}
+		return &httputil.ReverseProxy{
+			Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(masqueradeURL)
+				if !masquerade.ProxyOptions.RewriteHost {
+					r.Out.Host = r.In.Host
+				}
+			},
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+				w.WriteHeader(http.StatusBadGateway)
+			},
+		}, nil
+	case C.Hysterai2MasqueradeTypeString:
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for key, values := range masquerade.StringOptions.Headers {
+				for _, value := range values {
+					w.Header().Add(key, value)
+				}
+			}
+			if masquerade.StringOptions.StatusCode != 0 {
+				w.WriteHeader(masquerade.StringOptions.StatusCode)
+			}
+			_, _ = w.Write([]byte(masquerade.StringOptions.Content))
+		}), nil
+	default:
+		return nil, E.New("unknown masquerade type: ", masquerade.Type)
+	}
 }
 
 func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -151,11 +217,11 @@ func (n *Inbound) UpdateUsers(users []auth.User) {
 func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	ctx := log.ContextWithNewID(request.Context())
 	if request.Method != "CONNECT" {
-		rejectHTTP(writer, http.StatusBadRequest)
+		n.rejectRequest(writer, request)
 		n.badRequest(ctx, request, E.New("not CONNECT request"))
 		return
 	} else if request.Header.Get("Padding") == "" {
-		rejectHTTP(writer, http.StatusBadRequest)
+		n.rejectRequest(writer, request)
 		n.badRequest(ctx, request, E.New("missing naive padding"))
 		return
 	}
@@ -164,13 +230,16 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		authOk = n.authenticator.Verify(userName, password)
 	}
 	if !authOk {
-		rejectHTTP(writer, http.StatusProxyAuthRequired)
+		n.rejectRequest(writer, request)
 		n.badRequest(ctx, request, E.New("authorization failed"))
 		return
 	}
 	writer.Header().Set("Padding", generatePaddingHeader())
 	writer.WriteHeader(http.StatusOK)
-	writer.(http.Flusher).Flush()
+	flusher, _ := writer.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
 
 	hostPort := request.Header.Get("-connect-authority")
 	if hostPort == "" {
@@ -209,7 +278,7 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		n.newConnection(ctx, true, &naiveH2Conn{
 			reader:        request.Body,
 			writer:        writer,
-			flusher:       writer.(http.Flusher),
+			flusher:       flusher,
 			remoteAddress: source,
 		}, userName, source, destination)
 	}
@@ -250,19 +319,23 @@ func (n *Inbound) badRequest(ctx context.Context, request *http.Request, err err
 	n.logger.ErrorContext(ctx, E.Cause(err, "process connection from ", request.RemoteAddr))
 }
 
-func rejectHTTP(writer http.ResponseWriter, statusCode int) {
-	hijacker, ok := writer.(http.Hijacker)
-	if !ok {
-		writer.WriteHeader(statusCode)
+func (n *Inbound) rejectRequest(writer http.ResponseWriter, request *http.Request) {
+	if n.masqueradeHandler != nil {
+		if request.Method == http.MethodConnect {
+			cloned := request.Clone(request.Context())
+			cloned.Method = http.MethodGet
+			cloned.URL = &url.URL{Path: "/"}
+			cloned.RequestURI = "/"
+			cloned.Body = http.NoBody
+			cloned.ContentLength = 0
+			cloned.Header.Del("Proxy-Authorization")
+			cloned.Header.Del("Padding")
+			cloned.Header.Del("-connect-authority")
+			n.masqueradeHandler.ServeHTTP(writer, cloned)
+		} else {
+			n.masqueradeHandler.ServeHTTP(writer, request)
+		}
 		return
 	}
-	conn, _, err := hijacker.Hijack()
-	if err != nil {
-		writer.WriteHeader(statusCode)
-		return
-	}
-	if tcpConn, isTCP := common.Cast[*net.TCPConn](conn); isTCP {
-		tcpConn.SetLinger(0)
-	}
-	conn.Close()
+	http.NotFound(writer, request)
 }

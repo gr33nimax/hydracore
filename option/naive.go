@@ -8,9 +8,11 @@ import (
 
 type NaiveInboundOptions struct {
 	ListenOptions
-	Users                 []auth.User `json:"users,omitempty"`
-	Network               NetworkList `json:"network,omitempty"`
-	QUICCongestionControl string      `json:"quic_congestion_control,omitempty" enum:"bbr,cubic,reno"`
+	Users                 []auth.User         `json:"users,omitempty"`
+	Network               NetworkList         `json:"network,omitempty"`
+	QUICCongestionControl string              `json:"quic_congestion_control,omitempty" enum:"bbr,cubic,reno"`
+	UDPOverTCP            *bool               `json:"udp_over_tcp,omitempty"`
+	Masquerade            *Hysteria2Masquerade `json:"masquerade,omitempty"`
 	InboundTLSOptionsContainer
 }
 

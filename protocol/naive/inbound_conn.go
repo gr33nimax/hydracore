@@ -215,7 +215,7 @@ func (c *naiveH2Conn) Read(p []byte) (n int, err error) {
 
 func (c *naiveH2Conn) Write(p []byte) (n int, err error) {
 	n, err = c.writeChunked(c.writer, p)
-	if err == nil {
+	if err == nil && c.flusher != nil {
 		c.flusher.Flush()
 	}
 	return n, wrapError(err)
@@ -224,7 +224,7 @@ func (c *naiveH2Conn) Write(p []byte) (n int, err error) {
 func (c *naiveH2Conn) WriteBuffer(buffer *buf.Buffer) error {
 	defer buffer.Release()
 	err := c.writeBufferWithPadding(c.writer, buffer)
-	if err == nil {
+	if err == nil && c.flusher != nil {
 		c.flusher.Flush()
 	}
 	return wrapError(err)

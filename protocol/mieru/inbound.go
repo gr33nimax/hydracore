@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -260,17 +262,84 @@ func (c *mieruPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksadd
 	return err
 }
 
+type bindStreamListenerFactory struct {
+	addr netip.Addr
+}
+
+func (f bindStreamListenerFactory) Listen(ctx context.Context, network, address string) (net.Listener, error) {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	var lc net.ListenConfig
+	return lc.Listen(ctx, network, net.JoinHostPort(f.addr.String(), port))
+}
+
+type bindPacketListenerFactory struct {
+	addr netip.Addr
+}
+
+func (f bindPacketListenerFactory) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	var lc net.ListenConfig
+	return lc.ListenPacket(ctx, network, net.JoinHostPort(f.addr.String(), port))
+}
+
+func parseMieruTransports(raw string) ([]*mierupb.TransportProtocol, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "TCP":
+		return []*mierupb.TransportProtocol{mierupb.TransportProtocol_TCP.Enum()}, nil
+	case "UDP":
+		return []*mierupb.TransportProtocol{mierupb.TransportProtocol_UDP.Enum()}, nil
+	case "BOTH", "TCP+UDP":
+		return []*mierupb.TransportProtocol{
+			mierupb.TransportProtocol_TCP.Enum(),
+			mierupb.TransportProtocol_UDP.Enum(),
+		}, nil
+	default:
+		return nil, E.New("transport must be TCP, UDP, TCP+UDP, or both")
+	}
+}
+
+func parseMieruPortEntry(raw string) (single int32, portRange string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, "", E.New("empty listen_ports entry")
+	}
+	normalized := trimmed
+	if !strings.Contains(normalized, "-") && strings.Contains(normalized, ":") {
+		normalized = strings.ReplaceAll(normalized, ":", "-")
+	}
+	if strings.Contains(normalized, "-") {
+		startRaw, endRaw, ok := strings.Cut(normalized, "-")
+		if !ok || strings.Contains(endRaw, "-") {
+			return 0, "", E.New("invalid port range: ", raw)
+		}
+		start, sErr := strconv.Atoi(strings.TrimSpace(startRaw))
+		end, eErr := strconv.Atoi(strings.TrimSpace(endRaw))
+		if sErr != nil || eErr != nil || start < 1 || start > 65535 || end < 1 || end > 65535 || start > end {
+			return 0, "", E.New("invalid port range: ", raw)
+		}
+		return 0, strconv.Itoa(start) + "-" + strconv.Itoa(end), nil
+	}
+	p, pErr := strconv.Atoi(normalized)
+	if pErr != nil || p < 1 || p > 65535 {
+		return 0, "", E.New("invalid port: ", raw)
+	}
+	return int32(p), "", nil
+}
+
 func buildMieruServerConfig(_ context.Context, options option.MieruInboundOptions) (*mieruserver.ServerConfig, []string, error) {
 	if err := validateMieruInboundOptions(options); err != nil {
 		return nil, nil, fmt.Errorf("failed to validate mieru options: %w", err)
 	}
 
-	var transportProtocol *mierupb.TransportProtocol
-	switch options.Transport {
-	case "TCP":
-		transportProtocol = mierupb.TransportProtocol_TCP.Enum()
-	case "UDP":
-		transportProtocol = mierupb.TransportProtocol_UDP.Enum()
+	transports, err := parseMieruTransports(options.Transport)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	if options.ListenOptions.ListenPort == 0 && len(options.ListenPorts) == 0 {
@@ -278,16 +347,31 @@ func buildMieruServerConfig(_ context.Context, options option.MieruInboundOption
 	}
 	var portBindings []*mierupb.PortBinding
 	if options.ListenOptions.ListenPort != 0 {
-		portBindings = append(portBindings, &mierupb.PortBinding{
-			Port:     proto.Int32(int32(options.ListenOptions.ListenPort)),
-			Protocol: transportProtocol,
-		})
+		for _, tp := range transports {
+			portBindings = append(portBindings, &mierupb.PortBinding{
+				Port:     proto.Int32(int32(options.ListenOptions.ListenPort)),
+				Protocol: tp,
+			})
+		}
 	}
 	for _, pr := range options.ListenPorts {
-		portBindings = append(portBindings, &mierupb.PortBinding{
-			PortRange: proto.String(pr),
-			Protocol:  transportProtocol,
-		})
+		single, portRange, pErr := parseMieruPortEntry(pr)
+		if pErr != nil {
+			return nil, nil, pErr
+		}
+		for _, tp := range transports {
+			if single > 0 {
+				portBindings = append(portBindings, &mierupb.PortBinding{
+					Port:     proto.Int32(single),
+					Protocol: tp,
+				})
+			} else {
+				portBindings = append(portBindings, &mierupb.PortBinding{
+					PortRange: proto.String(portRange),
+					Protocol:  tp,
+				})
+			}
+		}
 	}
 
 	var users []*mierupb.User
@@ -316,14 +400,20 @@ func buildMieruServerConfig(_ context.Context, options option.MieruInboundOption
 	if options.MTU != 0 {
 		config.Mtu = proto.Int32(int32(options.MTU))
 	}
-	return &mieruserver.ServerConfig{
+	serverCfg := &mieruserver.ServerConfig{
 		Config: config,
-	}, userNames, nil
+	}
+	if options.ListenOptions.Listen != nil {
+		bindAddr := options.ListenOptions.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1}))
+		serverCfg.StreamListenerFactory = bindStreamListenerFactory{addr: bindAddr}
+		serverCfg.PacketListenerFactory = bindPacketListenerFactory{addr: bindAddr}
+	}
+	return serverCfg, userNames, nil
 }
 
 func validateMieruInboundOptions(options option.MieruInboundOptions) error {
-	if options.Transport != "TCP" && options.Transport != "UDP" {
-		return E.New("transport must be TCP or UDP")
+	if _, err := parseMieruTransports(options.Transport); err != nil {
+		return err
 	}
 	if len(options.Users) == 0 {
 		return E.New("users is empty")

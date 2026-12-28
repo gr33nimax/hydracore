@@ -10,7 +10,7 @@ import (
 
 func validHydraSubscriptionJSON() string {
 	return `{
-      "api_version":"hydra.io/subscription/v2",
+      "api_version":"hydra.io/subscription",
       "kind":"Subscription",
       "identity":{"issuer":"https://provider.example","id":"customer-main","channel":"stable","sequence":42},
       "validity":{"issued_at":"2026-08-08T12:00:00Z","not_before":"2026-08-08T11:55:00Z","expires_at":"2026-09-08T12:00:00Z"},
@@ -41,12 +41,19 @@ func TestHydraSubscriptionSchemasAreJSON(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(schema), &value))
 	}
 	require.Contains(t, HydraCoreSubscriptionSchema(), hydraSubscriptionAPIVersion)
+	require.NotContains(t, HydraCoreSubscriptionSchema(), "hydra.io/subscription/v2")
 	require.Contains(t, HydraCoreSubscriptionJWEPolicy(), "A256GCM")
 }
 
 func TestHydraCoreValidateAndInspectSubscription(t *testing.T) {
 	validation := decodeValidationResult(t, HydraCoreValidateSubscription(validHydraSubscriptionJSON()))
 	require.True(t, validation.Valid, validation.Diagnostics)
+	require.Equal(t, "subscription", validation.Profile)
+
+	// Omitting subscription_contract validates cleanly.
+	withoutContract := strings.Replace(validHydraSubscriptionJSON(), `"subscription_contract":2`, ``, 1)
+	validationNoContract := decodeValidationResult(t, HydraCoreValidateSubscription(withoutContract))
+	require.True(t, validationNoContract.Valid, validationNoContract.Diagnostics)
 
 	inspectionContent := HydraCoreInspectSubscription(validHydraSubscriptionJSON())
 	var inspection hydraSubscriptionInspection
@@ -65,6 +72,8 @@ func TestHydraCoreSubscriptionRejectsUnsafeContracts(t *testing.T) {
 		new  string
 		code string
 	}{
+		{"legacy v2 discriminator", `"api_version":"hydra.io/subscription"`, `"api_version":"hydra.io/subscription/v2"`, "unsupported_subscription_version"},
+		{"invalid subscription contract", `"subscription_contract":2`, `"subscription_contract":3`, "incompatible_subscription_contract"},
 		{"unknown field", `"kind":"Subscription",`, `"kind":"Subscription","unexpected":true,`, "invalid_subscription_shape"},
 		{"permission mismatch", `"requested_permissions":["network.outbound"]`, `"requested_permissions":[]`, "permission_mismatch"},
 		{"missing profile entrypoint", `"tag":"proxy-main"},"enabled"`, `"tag":"missing"},"enabled"`, "missing_profile_entrypoint"},

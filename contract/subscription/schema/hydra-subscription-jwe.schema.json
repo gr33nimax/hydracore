@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hydra.invalid/schema/hydra-subscription-jwe-v2.schema.json",
-  "title": "Hydra Subscription v2 flattened JWE",
+  "$id": "https://hydra.invalid/schema/hydra-subscription-jwe.schema.json",
+  "title": "Hydra Subscription flattened JWE",
   "type": "object",
   "required": ["protected", "encrypted_key", "iv", "ciphertext", "tag"],
   "properties": {

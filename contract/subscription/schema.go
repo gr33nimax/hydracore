@@ -2,10 +2,10 @@ package subscription
 
 import _ "embed"
 
-//go:embed schema/hydra-subscription-v2.schema.json
+//go:embed schema/hydra-subscription.schema.json
 var plainSchema string
 
-//go:embed schema/hydra-subscription-jwe-v2.schema.json
+//go:embed schema/hydra-subscription-jwe.schema.json
 var jweSchema string
 
 func PlainSchema() string { return plainSchema }

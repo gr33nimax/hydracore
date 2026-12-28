@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hydra.invalid/schema/hydra-subscription-v2.schema.json",
-  "title": "Hydra Subscription v2",
+  "$id": "https://hydra.invalid/schema/hydra-subscription.schema.json",
+  "title": "Hydra Subscription",
   "type": "object",
   "required": ["api_version", "kind", "identity", "validity", "requirements", "resources", "profiles"],
   "properties": {
-    "api_version": {"const": "hydra.io/subscription/v2"},
+    "api_version": {"const": "hydra.io/subscription"},
     "kind": {"const": "Subscription"},
     "identity": {"$ref": "#/$defs/identity"},
     "validity": {"$ref": "#/$defs/validity"},
@@ -105,9 +105,8 @@
         },
         "client": {
           "type": "object",
-          "required": ["subscription_contract"],
           "properties": {
-            "subscription_contract": {"const": 2},
+            "subscription_contract": {"type": "integer", "minimum": 1, "maximum": 2},
             "min_version": {"type": "string", "minLength": 1, "maxLength": 128},
             "features": {"type": "array", "uniqueItems": true, "maxItems": 256, "items": {"$ref": "#/$defs/id"}}
           },

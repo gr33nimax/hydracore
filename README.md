@@ -123,6 +123,6 @@ CI (`.github/workflows/hydracore.yml`).
 - [Справочник конфигурации](docs/configuration.md) — все поля `type: call`, inbound/outbound
 - [Экосистема](docs/ecosystem.md) — стыковка с HydraBox и HYDRA-ULTIMATE
 - [Сборка и релизы](docs/build-and-release.md) — тулчейн, тег-контракт, CI, авто-SBE
-- [Hydra Subscription v2](contract/subscription/HYDRA_SUBSCRIPTION_V2.md)
+- [Hydra Subscription](contract/subscription/HYDRA_SUBSCRIPTION.md)
 - [Release notes](release/HYDRACORE_RELEASE_NOTES.md) · [CHANGELOG](CHANGELOG.md)
 - [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [CREDITS](CREDITS.md)

@@ -19,7 +19,7 @@ import (
 
 const (
 	hydraCoreAPIVersion         = H.APIVersion
-	hydraSubscriptionAPIVersion = "hydra.io/subscription/v2"
+	hydraSubscriptionAPIVersion = "hydra.io/subscription"
 	hydraSubscriptionKind       = "Subscription"
 	hydraSubscriptionMaxBytes   = 12 * 1024 * 1024
 	hydraSubscriptionMaxSeq     = uint64(9_007_199_254_740_991)
@@ -28,7 +28,7 @@ const (
 var hydraSubscriptionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 var hydraExtensionPattern = regexp.MustCompile(`^[a-z0-9]+(?:[.-][a-z0-9]+)+/v[1-9][0-9]*$`)
 
-type hydraSubscriptionV2 struct {
+type hydraSubscription struct {
 	APIVersion        string                        `json:"api_version"`
 	Kind              string                        `json:"kind"`
 	Identity          hydraSubscriptionIdentity     `json:"identity"`
@@ -76,7 +76,7 @@ type hydraSubscriptionCoreRequirements struct {
 }
 
 type hydraSubscriptionClientRequirements struct {
-	SubscriptionContract int      `json:"subscription_contract"`
+	SubscriptionContract int      `json:"subscription_contract,omitempty"`
 	MinVersion           string   `json:"min_version,omitempty"`
 	Features             []string `json:"features,omitempty"`
 }
@@ -145,10 +145,10 @@ func HydraCoreSubscriptionJWEPolicy() string {
 }
 
 func HydraCoreValidateSubscription(content string) string {
-	_, _, err := validateHydraSubscriptionV2(content)
+	_, _, err := validateHydraSubscription(content)
 	result := hydraCoreValidationResult{
 		SchemaVersion: 1,
-		Profile:       "subscription_v2",
+		Profile:       "subscription",
 		Valid:         err == nil,
 		Diagnostics:   []hydraCoreValidationDiagnostic{},
 	}
@@ -157,13 +157,13 @@ func HydraCoreValidateSubscription(content string) string {
 	}
 	encoded, marshalErr := json.Marshal(result)
 	if marshalErr != nil {
-		return `{"schema_version":1,"profile":"subscription_v2","valid":false,"diagnostics":[{"severity":"error","code":"internal_error","path":"$","message":"validation result could not be encoded"}]}`
+		return `{"schema_version":1,"profile":"subscription","valid":false,"diagnostics":[{"severity":"error","code":"internal_error","path":"$","message":"validation result could not be encoded"}]}`
 	}
 	return string(encoded)
 }
 
 func HydraCoreInspectSubscription(content string) string {
-	document, indexes, err := validateHydraSubscriptionV2(content)
+	document, indexes, err := validateHydraSubscription(content)
 	inspection := hydraSubscriptionInspection{
 		SchemaVersion: 1,
 		Valid:         err == nil,
@@ -222,7 +222,7 @@ func appendHydraValidationError(result *hydraCoreValidationResult, err error) {
 	})
 }
 
-func validateHydraSubscriptionV2(content string) (*hydraSubscriptionV2, map[string]hydraSubscriptionResourceIndex, error) {
+func validateHydraSubscription(content string) (*hydraSubscription, map[string]hydraSubscriptionResourceIndex, error) {
 	if len(content) > hydraSubscriptionMaxBytes {
 		return nil, nil, &hydraCorePolicyError{code: "document_too_large", path: "$", message: "subscription exceeds the plaintext size limit"}
 	}
@@ -231,16 +231,16 @@ func validateHydraSubscriptionV2(content string) (*hydraSubscriptionV2, map[stri
 	}
 	decoder := json.NewDecoder(strings.NewReader(content))
 	decoder.DisallowUnknownFields()
-	var document hydraSubscriptionV2
+	var document hydraSubscription
 	if err := decoder.Decode(&document); err != nil {
-		return nil, nil, &hydraCorePolicyError{code: "invalid_subscription_shape", path: "$", message: "subscription does not match the strict v2 shape"}
+		return nil, nil, &hydraCorePolicyError{code: "invalid_subscription_shape", path: "$", message: "subscription does not match the strict shape"}
 	}
 	var trailing any
 	if decoder.Decode(&trailing) != io.EOF {
 		return nil, nil, &hydraCorePolicyError{code: "invalid_subscription_shape", path: "$", message: "subscription must contain exactly one JSON document"}
 	}
 	if document.APIVersion != hydraSubscriptionAPIVersion || document.Kind != hydraSubscriptionKind {
-		return nil, nil, &hydraCorePolicyError{code: "unsupported_subscription_version", path: "$.api_version", message: "subscription discriminator is not Hydra Subscription v2"}
+		return nil, nil, &hydraCorePolicyError{code: "unsupported_subscription_version", path: "$.api_version", message: "subscription discriminator is not Hydra Subscription"}
 	}
 	if err := validateHydraSubscriptionIdentity(document.Identity); err != nil {
 		return nil, nil, err
@@ -368,7 +368,7 @@ func validateHydraSubscriptionRequirements(requirements hydraSubscriptionRequire
 			return &hydraCorePolicyError{code: "incompatible_core_version", path: "$.requirements.core.version_range", message: "subscription requires a different HydraCore version"}
 		}
 	}
-	if requirements.Client.SubscriptionContract != 2 {
+	if requirements.Client.SubscriptionContract != 0 && (requirements.Client.SubscriptionContract < 1 || requirements.Client.SubscriptionContract > 2) {
 		return &hydraCorePolicyError{code: "incompatible_subscription_contract", path: "$.requirements.client.subscription_contract", message: "subscription requires a different contract version"}
 	}
 	if requirements.Client.MinVersion != "" && !semver.IsValid(normalizeSemver(requirements.Client.MinVersion)) {
@@ -559,7 +559,7 @@ func indexHydraSubscriptionResource(content json.RawMessage, path string) (hydra
 	return index, permissions, nil
 }
 
-func validateHydraSubscriptionProfiles(document hydraSubscriptionV2, indexes map[string]hydraSubscriptionResourceIndex) error {
+func validateHydraSubscriptionProfiles(document hydraSubscription, indexes map[string]hydraSubscriptionResourceIndex) error {
 	if len(document.Profiles) == 0 || len(document.Profiles) > 4096 {
 		return &hydraCorePolicyError{code: "invalid_profile_count", path: "$.profiles", message: "subscription must contain between 1 and 4096 profiles"}
 	}

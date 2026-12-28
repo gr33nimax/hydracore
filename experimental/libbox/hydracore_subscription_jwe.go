@@ -27,14 +27,14 @@ type hydraSubscriptionJWEHeader struct {
 }
 
 // HydraCoreOpenSubscriptionJWE authenticates, decrypts, and validates a Hydra
-// Subscription v2 envelope. keyBase64URL is the raw hydra-key fragment value;
+// Subscription envelope. keyBase64URL is the raw hydra-key fragment value;
 // HydraCore never fetches URLs or persists the key.
 func HydraCoreOpenSubscriptionJWE(envelope string, keyBase64URL string) (string, error) {
 	plaintext, err := openHydraSubscriptionJWE(envelope, keyBase64URL)
 	if err != nil {
 		return "", err
 	}
-	if _, _, err = validateHydraSubscriptionV2(string(plaintext)); err != nil {
+	if _, _, err = validateHydraSubscription(string(plaintext)); err != nil {
 		clear(plaintext)
 		return "", err
 	}
@@ -46,12 +46,12 @@ func HydraCoreOpenSubscriptionJWE(envelope string, keyBase64URL string) (string,
 func HydraCoreValidateSubscriptionJWE(envelope string, keyBase64URL string) string {
 	plaintext, err := openHydraSubscriptionJWE(envelope, keyBase64URL)
 	if err == nil {
-		_, _, err = validateHydraSubscriptionV2(string(plaintext))
+		_, _, err = validateHydraSubscription(string(plaintext))
 		clear(plaintext)
 	}
 	result := hydraCoreValidationResult{
 		SchemaVersion: 1,
-		Profile:       "subscription_jwe_v2",
+		Profile:       "subscription_jwe",
 		Valid:         err == nil,
 		Diagnostics:   []hydraCoreValidationDiagnostic{},
 	}
@@ -60,7 +60,7 @@ func HydraCoreValidateSubscriptionJWE(envelope string, keyBase64URL string) stri
 	}
 	encoded, marshalErr := json.Marshal(result)
 	if marshalErr != nil {
-		return `{"schema_version":1,"profile":"subscription_jwe_v2","valid":false,"diagnostics":[{"severity":"error","code":"internal_error","path":"$","message":"validation result could not be encoded"}]}`
+		return `{"schema_version":1,"profile":"subscription_jwe","valid":false,"diagnostics":[{"severity":"error","code":"internal_error","path":"$","message":"validation result could not be encoded"}]}`
 	}
 	return string(encoded)
 }

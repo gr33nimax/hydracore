@@ -21,7 +21,7 @@ HydraBox (Android-клиент)          HYDRA-ULTIMATE (VPS-оркестрат�
 | Полный справочник конфигурации `type: call` | [configuration.md](configuration.md) |
 | Как ядро стыкуется с HydraBox и HYDRA-ULTIMATE | [ecosystem.md](ecosystem.md) |
 | Сборка, версии, CI, тег-контракт, авто-обновление SBE | [build-and-release.md](build-and-release.md) |
-| Формат подписок | [../contract/subscription/HYDRA_SUBSCRIPTION_V2.md](../contract/subscription/HYDRA_SUBSCRIPTION_V2.md) |
+| Формат подписок | [../contract/subscription/HYDRA_SUBSCRIPTION.md](../contract/subscription/HYDRA_SUBSCRIPTION.md) |
 | Лицензии и происхождение | [../CREDITS.md](../CREDITS.md) · [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) |
 | Безопасность, вклад | [../SECURITY.md](../SECURITY.md) · [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 

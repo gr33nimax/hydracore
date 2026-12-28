@@ -1,4 +1,4 @@
-# Hydra Subscription v2
+# Hydra Subscription
 
 The client-independent contract for distributing one or more independently validated
 sing-box resource graphs. HydraCore owns the portable schemas, remote policy, diagnostics
@@ -6,8 +6,8 @@ and validation; clients own fetching, consent, key storage, persistence and acti
 
 The authoritative schema is JSON Schema (draft 2020-12), embedded in the core:
 
-- plaintext: [`schema/hydra-subscription-v2.schema.json`](schema/hydra-subscription-v2.schema.json)
-- encrypted (JWE): [`schema/hydra-subscription-jwe-v2.schema.json`](schema/hydra-subscription-jwe-v2.schema.json)
+- plaintext: [`schema/hydra-subscription.schema.json`](schema/hydra-subscription.schema.json)
+- encrypted (JWE): [`schema/hydra-subscription-jwe.schema.json`](schema/hydra-subscription-jwe.schema.json)
 
 Retrieve them at runtime via `HydraCoreSubscriptionSchema()` /
 `HydraCoreSubscriptionJWESchema()` (`experimental/libbox/hydracore_subscription.go`). The
@@ -82,7 +82,7 @@ documents.
 | | Value |
 | --- | --- |
 | Plaintext media type | `application/vnd.hydra.subscription+json` |
-| `api_version` (discriminator) | `hydra.io/subscription/v2` |
+| `api_version` (discriminator) | `hydra.io/subscription` |
 | `kind` | `Subscription` |
 
 ## Document shape (plaintext)
@@ -93,7 +93,7 @@ unknown field fails closed. Optional future data goes only under namespaced `ext
 
 ```json
 {
-  "api_version": "hydra.io/subscription/v2",
+  "api_version": "hydra.io/subscription",
   "kind": "Subscription",
   "identity": {
     "issuer": "https://issuer.example/",
@@ -120,7 +120,6 @@ unknown field fails closed. Optional future data goes only under namespaced `ext
       "features": ["vk_parasite"]
     },
     "client": {
-      "subscription_contract": 2,
       "min_version": "2.1.0",
       "features": []
     }
@@ -176,8 +175,8 @@ string or an object with a required `default` and per-locale overrides.
 ### `requirements`
 
 `core` (required `id` = `io.hydrabox.hydracore`, `api_version` ≥1, `remote_policy` ≥1;
-optional `version_range`, `features`) and `client` (required `subscription_contract` = `2`;
-optional `min_version`, `features`).
+optional `version_range`, `features`) and `client` (optional `subscription_contract` in
+`1..2`, `min_version`, `features`).
 
 - `version_range` — bounded whitespace/comma conjunction of semver comparators
   (`=`,`>`,`>=`,`<`,`<=`); a bare version is exact. **Enforced by the core.**
@@ -252,7 +251,7 @@ diagnostics. The core neither fetches nor persists the key.
 reference, permission and native-config validity. Result:
 
 ```json
-{"schema_version":1,"profile":"subscription_v2","valid":true,"diagnostics":[]}
+{"schema_version":1,"profile":"subscription","valid":true,"diagnostics":[]}
 ```
 
 A failure carries `diagnostics[]` of `{severity, code, path, message}`. Validity does **not**
@@ -280,8 +279,3 @@ omitted:
 Every resource is checked structurally, then passed to HydraCore `remote_v2` validation
 (`requirements.core.remote_policy`). Unknown main-document fields fail closed; optional
 future data is allowed only inside namespaced `extensions`.
-
-## Compatibility note
-
-HydraBox Subscription v1 is a separate historical client contract. This repository does not
-claim existing HydraBox releases support v2.

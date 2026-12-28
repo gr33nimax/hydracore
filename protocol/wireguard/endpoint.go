@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,16 +51,24 @@ func RegisterEndpoint(registry *endpoint.Registry) {
 	endpoint.Register[option.WireGuardEndpointOptions](registry, C.TypeWireGuard, NewEndpoint)
 }
 
+type peerUserPrefix struct {
+	prefix netip.Prefix
+	user   string
+}
+
 type Endpoint struct {
 	endpoint.Adapter
-	ctx            context.Context
-	router         adapter.Router
-	dnsRouter      adapter.DNSRouter
-	logger         logger.ContextLogger
-	localAddresses []netip.Prefix
-	endpoint       *wireguard.Endpoint
-	bindAccess     sync.Mutex
-	started        atomic.Bool
+	ctx              context.Context
+	router           adapter.Router
+	dnsRouter        adapter.DNSRouter
+	logger           logger.ContextLogger
+	localAddresses   []netip.Prefix
+	endpoint         *wireguard.Endpoint
+	peerAccess       sync.RWMutex
+	peerUserByAddr   map[netip.Addr]string
+	peerUserPrefixes []peerUserPrefix
+	bindAccess       sync.Mutex
+	started          atomic.Bool
 }
 
 func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.WireGuardEndpointOptions) (adapter.Endpoint, error) {
@@ -74,6 +83,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		logger:         logger,
 		localAddresses: options.Address,
 	}
+	ep.setPeerUsers(options.Peers)
 	if options.Detour != "" && options.ListenPort != 0 {
 		return nil, E.New("`listen_port` is conflict with `detour`")
 	}
@@ -320,13 +330,70 @@ func (w *Endpoint) DetachReturn(returnPath tun.Return) error {
 	return w.endpoint.DetachReturn(returnPath)
 }
 
+func (w *Endpoint) setPeerUsers(peers []option.WireGuardPeer) {
+	byAddr := make(map[netip.Addr]string)
+	var prefixes []peerUserPrefix
+	for _, peer := range peers {
+		if peer.Name == "" {
+			continue
+		}
+		for _, allowed := range peer.AllowedIPs {
+			prefix := allowed.Masked()
+			if !prefix.IsValid() {
+				continue
+			}
+			addr := prefix.Addr().Unmap()
+			if (addr.Is4() && prefix.Bits() == 32) || (addr.Is6() && prefix.Bits() == 128) {
+				byAddr[addr] = peer.Name
+				continue
+			}
+			prefixes = append(prefixes, peerUserPrefix{
+				prefix: prefix,
+				user:   peer.Name,
+			})
+		}
+	}
+	slices.SortFunc(prefixes, func(a, b peerUserPrefix) int {
+		if a.prefix.Bits() != b.prefix.Bits() {
+			return b.prefix.Bits() - a.prefix.Bits()
+		}
+		return 0
+	})
+	w.peerAccess.Lock()
+	w.peerUserByAddr = byAddr
+	w.peerUserPrefixes = prefixes
+	w.peerAccess.Unlock()
+}
+
+func (w *Endpoint) lookupPeerUser(addr netip.Addr) string {
+	if !addr.IsValid() {
+		return ""
+	}
+	unmapped := addr.Unmap()
+	w.peerAccess.RLock()
+	defer w.peerAccess.RUnlock()
+	if user, ok := w.peerUserByAddr[unmapped]; ok {
+		return user
+	}
+	for _, entry := range w.peerUserPrefixes {
+		if entry.prefix.Contains(unmapped) || entry.prefix.Contains(addr) {
+			return entry.user
+		}
+	}
+	return ""
+}
+
 func (w *Endpoint) JudgeFlow(network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
 	for _, localPrefix := range w.localAddresses {
 		if destination.Addr() == localPrefix.Addr() {
 			return tun.FlowVerdict{Action: tun.ActionAccept}
 		}
 	}
-	return adapter.JudgeFlow(w.router, adapter.InboundContext{Inbound: w.Tag(), InboundType: w.Type()}, network, source, destination, firstPacket)
+	return adapter.JudgeFlow(w.router, adapter.InboundContext{
+		Inbound:     w.Tag(),
+		InboundType: w.Type(),
+		User:        w.lookupPeerUser(source.Addr()),
+	}, network, source, destination, firstPacket)
 }
 
 func (w *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
@@ -338,7 +405,12 @@ func (w *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination 
 	metadata.Source = source
 	metadata.Destination = destination
 	metadata.Protocol = C.ProtocolDNS
-	w.logger.InfoContext(ctx, "inbound DNS packet from ", source)
+	metadata.User = w.lookupPeerUser(source.Addr)
+	if metadata.User != "" {
+		w.logger.InfoContext(ctx, "[", metadata.User, "] inbound DNS packet from ", source)
+	} else {
+		w.logger.InfoContext(ctx, "inbound DNS packet from ", source)
+	}
 	w.router.HijackDNSPacket(ctx, payload, writer, metadata)
 }
 
@@ -354,6 +426,7 @@ func (w *Endpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.
 	metadata.Inbound = w.Tag()
 	metadata.InboundType = w.Type()
 	metadata.Source = source
+	metadata.User = w.lookupPeerUser(source.Addr)
 	for _, localPrefix := range w.localAddresses {
 		if destination.Addr == localPrefix.Addr() {
 			metadata.OriginDestination = destination
@@ -366,8 +439,12 @@ func (w *Endpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.
 		}
 	}
 	metadata.Destination = destination
-	w.logger.InfoContext(ctx, "inbound connection from ", source)
-	w.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
+	if metadata.User != "" {
+		w.logger.InfoContext(ctx, "[", metadata.User, "] inbound connection from ", source, " to ", metadata.Destination)
+	} else {
+		w.logger.InfoContext(ctx, "inbound connection from ", source)
+		w.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
+	}
 	w.router.RouteConnectionEx(ctx, conn, metadata, onClose)
 }
 
@@ -377,6 +454,7 @@ func (w *Endpoint) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
 	metadata.InboundType = w.Type()
 	metadata.Source = source
 	metadata.Destination = destination
+	metadata.User = w.lookupPeerUser(source.Addr)
 	for _, localPrefix := range w.localAddresses {
 		if destination.Addr == localPrefix.Addr() {
 			metadata.OriginDestination = destination
@@ -388,8 +466,12 @@ func (w *Endpoint) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
 			conn = bufio.NewNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
 		}
 	}
-	w.logger.InfoContext(ctx, "inbound packet connection from ", source)
-	w.logger.InfoContext(ctx, "inbound packet connection to ", destination)
+	if metadata.User != "" {
+		w.logger.InfoContext(ctx, "[", metadata.User, "] inbound packet connection from ", source, " to ", destination)
+	} else {
+		w.logger.InfoContext(ctx, "inbound packet connection from ", source)
+		w.logger.InfoContext(ctx, "inbound packet connection to ", destination)
+	}
 	w.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }
 

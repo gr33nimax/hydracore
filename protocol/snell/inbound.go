@@ -4,9 +4,6 @@ import (
 	"context"
 	"net"
 	"os"
-	"slices"
-	"strconv"
-	"strings"
 	"sync/atomic"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -26,8 +23,6 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
-
-const maxSnellExpandedPorts = 1024
 
 func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.SnellInboundOptions](registry, C.TypeSnell, NewInbound)
@@ -49,93 +44,13 @@ type Inbound struct {
 	inbound.Adapter
 	router    adapter.ConnectionRouterEx
 	logger    logger.ContextLogger
-	listeners []*listener.Listener
+	listener  *listener.Listener
 	service   atomic.Pointer[snellServiceBox]
 	version   int
 	psk       []byte
 	obfsMode  snellprotocol.ObfsMode
 	v6Mode    snellv6.Mode
 	multiUser bool
-}
-
-func parsePortNumber(raw string) (uint16, error) {
-	trimmed := strings.TrimSpace(raw)
-	n, err := strconv.Atoi(trimmed)
-	if err != nil || n < 1 || n > 65535 {
-		return 0, E.New("snell: invalid port: ", raw)
-	}
-	return uint16(n), nil
-}
-
-func parseListenPorts(listenPort uint16, listenPorts []string) ([]uint16, error) {
-	seen := make(map[uint16]struct{})
-	addPort := func(p uint16) error {
-		if _, exists := seen[p]; exists {
-			return nil
-		}
-		if len(seen) >= maxSnellExpandedPorts {
-			return E.New("snell: listen_ports exceeds maximum of ", maxSnellExpandedPorts, " ports")
-		}
-		seen[p] = struct{}{}
-		return nil
-	}
-	if listenPort != 0 {
-		if err := addPort(listenPort); err != nil {
-			return nil, err
-		}
-	}
-	for _, entry := range listenPorts {
-		trimmed := strings.TrimSpace(entry)
-		if trimmed == "" {
-			return nil, E.New("snell: empty listen_ports entry")
-		}
-		sep := "-"
-		if !strings.Contains(trimmed, "-") && strings.Contains(trimmed, ":") {
-			sep = ":"
-		}
-		if strings.Contains(trimmed, sep) {
-			startRaw, endRaw, ok := strings.Cut(trimmed, sep)
-			if !ok || strings.Contains(endRaw, sep) {
-				return nil, E.New("snell: invalid port range: ", entry)
-			}
-			start, err := parsePortNumber(startRaw)
-			if err != nil {
-				return nil, E.New("snell: invalid port range: ", entry)
-			}
-			end, err := parsePortNumber(endRaw)
-			if err != nil {
-				return nil, E.New("snell: invalid port range: ", entry)
-			}
-			if start > end {
-				return nil, E.New("snell: inverted port range: ", entry)
-			}
-			if int(end)-int(start)+1 > maxSnellExpandedPorts {
-				return nil, E.New("snell: listen_ports exceeds maximum of ", maxSnellExpandedPorts, " ports")
-			}
-			for p := int(start); p <= int(end); p++ {
-				if err := addPort(uint16(p)); err != nil {
-					return nil, err
-				}
-			}
-		} else {
-			port, err := parsePortNumber(trimmed)
-			if err != nil {
-				return nil, err
-			}
-			if err := addPort(port); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if len(seen) == 0 {
-		return nil, E.New("snell: no valid ports configured")
-	}
-	ports := make([]uint16, 0, len(seen))
-	for p := range seen {
-		ports = append(ports, p)
-	}
-	slices.Sort(ports)
-	return ports, nil
 }
 
 func (h *Inbound) buildMultiService(users []option.SnellUser) (*snellServiceBox, error) {
@@ -238,32 +153,13 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		return nil, err
 	}
 	inbound.service.Store(box)
-	if len(options.ListenPorts) == 0 {
-		inbound.listeners = []*listener.Listener{listener.New(listener.Options{
-			Context:           ctx,
-			Logger:            logger,
-			Network:           []string{N.NetworkTCP},
-			Listen:            options.ListenOptions,
-			ConnectionHandler: inbound,
-		})}
-	} else {
-		ports, err := parseListenPorts(options.ListenOptions.ListenPort, options.ListenPorts)
-		if err != nil {
-			return nil, err
-		}
-		inbound.listeners = make([]*listener.Listener, 0, len(ports))
-		for _, port := range ports {
-			listenOpts := options.ListenOptions
-			listenOpts.ListenPort = port
-			inbound.listeners = append(inbound.listeners, listener.New(listener.Options{
-				Context:           ctx,
-				Logger:            logger,
-				Network:           []string{N.NetworkTCP},
-				Listen:            listenOpts,
-				ConnectionHandler: inbound,
-			}))
-		}
-	}
+	inbound.listener = listener.New(listener.Options{
+		Context:           ctx,
+		Logger:            logger,
+		Network:           []string{N.NetworkTCP},
+		Listen:            options.ListenOptions,
+		ConnectionHandler: inbound,
+	})
 	return inbound, nil
 }
 
@@ -283,12 +179,10 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
-	for _, l := range h.listeners {
-		if err := l.Start(); err != nil {
-			return err
-		}
-		scope.Add(l.Close)
+	if err := h.listener.Start(); err != nil {
+		return err
 	}
+	scope.Add(h.listener.Close)
 	return nil
 }
 

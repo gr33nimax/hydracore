@@ -7,7 +7,6 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badjson"
-	"github.com/sagernet/sing/common/json/badoption"
 )
 
 type _SnellInboundOptions struct {
@@ -19,9 +18,8 @@ type _SnellInboundOptions struct {
 
 type AbstractSnellInboundOptions struct {
 	ListenOptions
-	ListenPorts badoption.Listable[string] `json:"listen_ports,omitempty"`
-	PSK         string                     `json:"psk"`
-	Users       []SnellUser                `json:"users,omitempty"`
+	PSK   string      `json:"psk"`
+	Users []SnellUser `json:"users,omitempty"`
 }
 
 type SnellInboundOptions _SnellInboundOptions

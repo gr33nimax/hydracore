@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
-	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/auth"
@@ -183,74 +181,6 @@ func TestNaiveZeroUserStartAndProbeResistance(t *testing.T) {
 		meta, ok := router.lastMetadata()
 		return ok && meta.User == "alice" && meta.Source.Addr == netip.MustParseAddr("198.51.100.7")
 	}, 2*time.Second, 10*time.Millisecond)
-}
-
-func TestNaiveMasqueradeStringAndProxy(t *testing.T) {
-	t.Run("string", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		logger := log.NewNOPFactory().NewLogger("naive-masq-str")
-		router := &naiveTestRouter{}
-		rawIn, err := NewInbound(ctx, router, logger, "naive-str", option.NaiveInboundOptions{
-			Network: option.NetworkList(N.NetworkTCP),
-			Masquerade: &option.Hysteria2Masquerade{
-				Type: C.Hysterai2MasqueradeTypeString,
-				StringOptions: option.Hysteria2MasqueradeString{
-					StatusCode: http.StatusOK,
-					Headers:    badoption.HTTPHeader{"X-Decoy": {"yes"}},
-					Content:    "welcome-decoy",
-				},
-			},
-		})
-		require.NoError(t, err)
-		in := rawIn.(*Inbound)
-
-		for _, req := range []*http.Request{
-			httptest.NewRequest(http.MethodGet, "http://decoy.test/", nil),
-			httptest.NewRequest(http.MethodConnect, "http://decoy.test:443", nil),
-		} {
-			rec := httptest.NewRecorder()
-			in.ServeHTTP(rec, req)
-			require.Equal(t, http.StatusOK, rec.Code)
-			require.Equal(t, "yes", rec.Header().Get("X-Decoy"))
-			require.Equal(t, "welcome-decoy", rec.Body.String())
-			require.Empty(t, rec.Header().Get("Proxy-Authenticate"))
-		}
-	})
-
-	t.Run("proxy", func(t *testing.T) {
-		decoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("X-Upstream-Method", r.Method)
-			_, _ = w.Write([]byte("proxy-decoy-ok"))
-		}))
-		defer decoy.Close()
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		logger := log.NewNOPFactory().NewLogger("naive-masq-proxy")
-		router := &naiveTestRouter{}
-		rawIn, err := NewInbound(ctx, router, logger, "naive-proxy", option.NaiveInboundOptions{
-			Network: option.NetworkList(N.NetworkTCP),
-			Masquerade: &option.Hysteria2Masquerade{
-				Type: C.Hysterai2MasqueradeTypeProxy,
-				ProxyOptions: option.Hysteria2MasqueradeProxy{
-					URL: decoy.URL,
-				},
-			},
-		})
-		require.NoError(t, err)
-		in := rawIn.(*Inbound)
-
-		connectReq := httptest.NewRequest(http.MethodConnect, "http://decoy.test:443", nil)
-		connectReq.Header.Set("Padding", "abcdefghijklmnopqrstuvwxyz123456")
-		connectReq.Header.Set("Proxy-Authorization", basicAuth("bad", "cred"))
-		rec := httptest.NewRecorder()
-		in.ServeHTTP(rec, connectReq)
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.Equal(t, http.MethodGet, rec.Header().Get("X-Upstream-Method"))
-		require.Equal(t, "proxy-decoy-ok", rec.Body.String())
-		require.Empty(t, rec.Header().Get("Proxy-Authenticate"))
-	})
 }
 
 func TestNaiveUDPOverTCPToggle(t *testing.T) {

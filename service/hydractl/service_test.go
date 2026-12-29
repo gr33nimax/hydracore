@@ -89,6 +89,23 @@ func (i *stubShadowTLSInbound) UpdateUsersE(users []option.ShadowTLSUser) error 
 	return nil
 }
 
+type stubCSQTTInbound struct {
+	stubInbound
+	mu    sync.Mutex
+	users []option.CSQTTUser
+	err   error
+}
+
+func (i *stubCSQTTInbound) UpdateUsers(users []option.CSQTTUser) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.err != nil {
+		return i.err
+	}
+	i.users = users
+	return nil
+}
+
 type stubInboundManager struct {
 	items map[string]adapter.Inbound
 }
@@ -467,6 +484,7 @@ func TestHydraCtlUsersSync(t *testing.T) {
 	naiveIn := &stubBasicAuthInbound{stubInbound: stubInbound{tag: "naive-in", typ: "naive"}}
 	ssIn := &stubShadowsocksInbound{stubInbound: stubInbound{tag: "ss-in", typ: "shadowsocks"}}
 	stlsIn := &stubShadowTLSInbound{stubInbound: stubInbound{tag: "shadowtls-in", typ: "shadowtls"}}
+	csqttIn := &stubCSQTTInbound{stubInbound: stubInbound{tag: "csqtt-in", typ: "csqtt"}}
 	unsupportedIn := &stubInbound{tag: "mieru-in", typ: "mieru"}
 	wgEp := &stubEndpoint{tag: "wg-in", typ: "wireguard"}
 
@@ -476,6 +494,7 @@ func TestHydraCtlUsersSync(t *testing.T) {
 			"naive-in":     naiveIn,
 			"ss-in":        ssIn,
 			"shadowtls-in": stlsIn,
+			"csqtt-in":     csqttIn,
 			"mieru-in":     unsupportedIn,
 		},
 		map[string]adapter.Endpoint{
@@ -549,6 +568,27 @@ func TestHydraCtlUsersSync(t *testing.T) {
 	require.Equal(t, 1, resp.Synced)
 	require.Equal(t, 1, resp.Kicked)
 	require.Equal(t, []option.ShadowTLSUser{{Name: "new-stls", Password: "stls-secret"}}, stlsIn.users)
+
+	// Sync csqtt-in kicks removed user and surfaces validation errors as 400.
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	tracker.RoutedConnection(context.Background(), c1, adapter.InboundContext{Inbound: "csqtt-in", User: "old-csqtt"}, nil, stubOutbound{tag: "direct"})
+	status, body = doJSON(t, client, "POST", "/users/sync", map[string]any{
+		"tag":   "csqtt-in",
+		"users": []map[string]any{{"name": "new-csqtt", "password": "csqtt-secret"}},
+	})
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal(body, &resp))
+	require.Equal(t, 1, resp.Synced)
+	require.Equal(t, 1, resp.Kicked)
+	require.Equal(t, []option.CSQTTUser{{Name: "new-csqtt", Password: "csqtt-secret"}}, csqttIn.users)
+	csqttIn.err = os.ErrInvalid
+	status, _ = doJSON(t, client, "POST", "/users/sync", map[string]any{
+		"tag":   "csqtt-in",
+		"users": []map[string]any{{"name": "bad", "password": "bad"}},
+	})
+	require.Equal(t, http.StatusBadRequest, status)
+	csqttIn.err = nil
 
 	// Sync wg-in via "peers" kicks removed peer-old.
 	status, body = doJSON(t, client, "POST", "/users/sync", map[string]any{

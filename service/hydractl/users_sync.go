@@ -59,6 +59,10 @@ type callUserUpdater interface {
 	UpdateUsers([]option.CallUser) error
 }
 
+type csqttUserUpdater interface {
+	UpdateUsers([]option.CSQTTUser) error
+}
+
 type shadowsocksUserUpdater interface {
 	UpdateUsers(users []string, uPSKs []string) error
 }
@@ -336,6 +340,24 @@ func (s *Service) syncTarget(ctx context.Context, req usersSyncRequest) (usersSy
 		for _, item := range users {
 			if item.Name != "" {
 				keepUsers[item.Name] = struct{}{}
+			}
+		}
+	case csqttUserUpdater:
+		users, err := decodeSlice[option.CSQTTUser](ctx, req.Users)
+		if err != nil {
+			return usersSyncResponse{}, &syncError{status: http.StatusBadRequest, err: err}
+		}
+		if err = u.UpdateUsers(users); err != nil {
+			return usersSyncResponse{}, &syncError{status: http.StatusBadRequest, err: err}
+		}
+		synced = len(users)
+		for _, item := range users {
+			name := item.Name
+			if name == "" {
+				name = item.Password
+			}
+			if name != "" {
+				keepUsers[name] = struct{}{}
 			}
 		}
 	case shadowsocksUserUpdater:

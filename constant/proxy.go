@@ -30,6 +30,7 @@ const (
 	TypeAnyTLS             = "anytls"
 	TypeSudoku             = "sudoku"
 	TypeCall               = "call"
+	TypeCSQTT              = "csqtt"
 	TypeShadowsocksR       = "shadowsocksr"
 	TypeVLESS              = "vless"
 	TypeTUIC               = "tuic"
@@ -147,6 +148,8 @@ func ProxyDisplayName(proxyType string) string {
 		return "Sudoku"
 	case TypeCall:
 		return "Call"
+	case TypeCSQTT:
+		return "CSQTT"
 	case TypeFallback:
 		return "Fallback"
 	case TypeOpenConnect:

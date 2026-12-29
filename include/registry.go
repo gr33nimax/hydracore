@@ -25,6 +25,7 @@ import (
 	"github.com/sagernet/sing-box/protocol/block"
 	"github.com/sagernet/sing-box/protocol/bond"
 	"github.com/sagernet/sing-box/protocol/bridge"
+	"github.com/sagernet/sing-box/protocol/csqtt"
 	"github.com/sagernet/sing-box/protocol/direct"
 	"github.com/sagernet/sing-box/protocol/failover"
 	"github.com/sagernet/sing-box/protocol/group"
@@ -101,6 +102,7 @@ func InboundRegistry() *inbound.Registry {
 	registerMTProxyInbound(registry)
 	registerSudokuInbound(registry)
 	registerCallInbound(registry)
+	csqtt.RegisterInbound(registry)
 
 	return registry
 }
